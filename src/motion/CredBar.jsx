@@ -1,0 +1,499 @@
+// The belt along the bottom of the hero: the platforms our work runs on, our reach, and our own pages.
+//
+// It moves at one steady walking pace, and every entry does something. Resting the pointer on one (or tabbing to it,
+// or tapping it on a phone) eases the belt down to a crawl (it never stops: 2026-12-08, James) and the entry itself
+// comes forward:
+//
+//   an entry with `say`    opens into a glass chip, where it stands, holding a line or two about that platform
+//   an entry with `href`   grows, takes its colour, shows a small arrow, and is a link
+//
+// Nothing separate appears above the belt: the chip grows out of the entry, and the entry's own mark and name become
+// the chip's heading.
+//
+// It only answers a pointer that means it. One that crosses the belt on its way somewhere else, or a page scrolling
+// under a pointer that is standing still, does nothing: the pointer has to stay on the belt for a moment and be
+// moving slowly (LINGER, SLOW), and after a scroll it has to wait longer (AFTER_SCROLL). Once one entry is forward,
+// moving along the belt goes from entry to entry at once.
+//
+// An open chip is solid: the pointer can read across all of it without falling through to the entries behind it.
+// Because the belt keeps crawling, an entry can slide out from under a pointer that is standing still; that is not
+// a visitor leaving, so the chip stays open and rides along until the pointer really moves off it, or it reaches
+// the end of the belt. A click on a chip that has been open a moment closes it (until the pointer comes back).
+//
+// To change what a chip says, edit `say`. To make an entry a link instead, give it `href` (and `handle`, for screen
+// readers) and remove `say`.
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BRAND_ICONS } from './brandIcons.js';
+import { quietDevice } from './quiet.js';
+
+const INSTAGRAM = 'https://www.instagram.com/vora.ai/';
+const LINKEDIN = 'https://www.linkedin.com/company/vora-team/';
+const REDDIT_STORY = 'https://www.reddit.com/user/jamexW/comments/1x0ytu7/vorabiz_owners_story/';
+
+// our own pages, for the footer too
+export const VORA_SOCIALS = [
+  { id: 'instagram', label: 'Instagram', handle: '@vora.ai', href: INSTAGRAM, rgb: '255,92,138' },
+  { id: 'linkedin', label: 'LinkedIn', handle: 'Vora', href: LINKEDIN, rgb: '74,158,255' },
+];
+
+const ITEMS = [
+  { kind: 'stat', id: 'views', figure: '2.5B', line: 'views across platforms', when: 'September 2026', rgb: '255,255,255',
+    say: 'Our record month to date was September 2026. We still average billions of views a month, and growing.' },
+  { id: 'instagram', name: 'Instagram', rgb: '255,92,138', href: INSTAGRAM, handle: '@vora.ai' },
+  { id: 'tiktok', name: 'TikTok', rgb: '64,230,222',
+    say: 'Our largest account, at 3.7 million followers, is a client we grew from zero in 6 months. It reached 800 million+ views in June 2026.' },
+  // the headline numbers ride the belt as chips of their own (2026-12-08; until then they stood at the hero's sides,
+  // motion/HeroStats.jsx, kept and not mounted)
+  { kind: 'stat', id: 'followers', figure: '15M', line: 'followers', when: 'across our fleet', rgb: '255,255,255',
+    say: '15 million followers across the fleet of accounts our team runs.' },
+  { id: 'meta', name: 'Meta', rgb: '72,150,255',
+    say: 'Official partners with Meta. While our team focuses on organic, we have experts handling media buying and performance marketing.' },
+  { id: 'x', name: 'X', bare: true, rgb: '255,255,255',
+    say: 'We also offer complimentary X services for every client, typically influencers. Our best account reached 80+ million users in a month.' },
+  { kind: 'stat', id: 'average', figure: '1.6B', line: 'views a month', when: 'on average', rgb: '255,255,255',
+    say: 'Our record month is 2.5 billion. The average holds at 1.6 billion views a month.' },
+  { id: 'reddit', name: 'Reddit', rgb: '255,98,40', href: REDDIT_STORY, handle: "The owner's story" },
+  { id: 'linkedin', name: 'LinkedIn', rgb: '74,158,255', href: LINKEDIN, handle: 'Vora' },
+  { kind: 'stat', id: 'team', figure: '80+', team: true, line: 'people', when: 'on the team', rgb: '255,255,255',
+    say: '80+ people mastering AI, routinely going viral.' },
+  { id: 'indeed', name: 'Indeed', rgb: '92,140,255',
+    say: 'Indeed partner, sourcing much of our fantastic talent from the platform.' },
+  // Higgsfield's own mark, cut to one colour from the app icon the portal already carries (public/higgsfield-mark.png).
+  // The sentence is James's (2026-12-08).
+  { id: 'higgsfield', name: 'Higgsfield', mark: '/higgsfield-mark.png', rgb: '209,254,23',
+    say: 'Higgsfield partners, spending over $100,000 USD monthly on AI video.' },
+  // JamexMedia rode the belt until 2026-12-08 (James took it off). An entry with `mark: '/file.png'` still works.
+];
+
+const PACE = 46;              // px a second
+const CRAWL = 0.13;           // the share of that pace it keeps while an entry is forward
+const EASE_DOWN = 4.2;        // how quickly it slows (1/s)
+const EASE_UP = 2.1;          // and, more gently, picks up again
+const CHIP = 340;             // a chip's width, where there is room for it
+const LINGER = 190;           // ms the pointer has to stay on the belt before it answers
+const SLOW = 0.42;            // px per ms: faster than this is a pointer passing through
+const AFTER_SCROLL = 650;     // ms of no scrolling before a pointer the page scrolled under counts as resting
+
+const CSS = `
+/* --below: a chip's foot sits this far under the belt's centre line */
+.vcred { position: relative; width: 100%; height: 96px; --fade: 9%; --below: 62px; }
+/* the window the belt shows through: taller than the belt, so a chip has room to open upwards */
+.vcred-view { position: absolute; left: 0; right: 0; top: -320px; bottom: -24px; overflow: hidden; pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%); }
+.vcred-track { position: absolute; left: 0; bottom: 24px; display: flex; width: max-content; height: 96px; will-change: transform; }
+.vcred-set { display: flex; align-items: center; flex: none; }
+/* each entry owns the space half way to its neighbours, so the pointer is always over one of them */
+.vcred-item { position: relative; display: inline-flex; align-items: center; flex: none; height: 100%; padding: 0 34px; margin: 0; border: 0;
+  background: none; appearance: none; -webkit-appearance: none; pointer-events: auto; color: rgba(255,255,255,0.52);
+  font-family: 'Switzer', 'Inter', system-ui, sans-serif; font-size: 17px; font-weight: 600; letter-spacing: -0.02em;
+  text-decoration: none; white-space: nowrap; user-select: none; -webkit-user-select: none; cursor: default;
+  outline: none; transition: color 0.25s ease; }
+a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
+.vcred-in { position: relative; display: inline-flex; align-items: center; gap: 10px; transform-origin: 50% 55%; will-change: transform;
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease; }
+.vcred-in svg { width: 22px; height: 22px; flex: none; fill: currentColor; display: block; transition: fill 0.25s ease; }
+.vcred-mark { width: 24px; height: 24px; flex: none; display: block; background: currentColor; transition: background 0.25s ease;
+  -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
+.vcred-go { width: 0; opacity: 0; margin-left: -10px; font-size: 14px; font-weight: 500; color: rgba(255,255,255,0.6); overflow: hidden;
+  transition: width 0.3s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease, margin 0.3s cubic-bezier(0.22,1,0.36,1); }
+
+/* forward */
+.vcred-item.is-on { color: #fff; z-index: 2; }
+.vcred-item.is-on .vcred-in { transform: scale(1.3); filter: drop-shadow(0 0 16px rgba(var(--c), 0.5)); }
+.vcred-item.is-on .vcred-in svg { fill: rgb(var(--c)); }
+.vcred-item.is-on .vcred-mark { background: rgb(var(--c)); }
+.vcred-item.is-on .vcred-go { width: 14px; opacity: 1; margin-left: -3px; }
+.vcred-item:focus-visible .vcred-in { outline: 2px solid rgba(255,255,255,0.7); outline-offset: 8px; border-radius: 6px; }
+/* the rest step back a little while one is forward */
+.vcred.has-on .vcred-item:not(.is-on) { color: rgba(255,255,255,0.3); }
+
+/* an entry that opens: the glass grows out of it, and its mark and name rise to be the heading */
+.vcred-glass { position: absolute; left: 50%; bottom: calc(50% - var(--below)); width: var(--cw, ${CHIP}px); box-sizing: border-box;
+  padding: var(--head, 56px) 22px 20px; border-radius: 22px; white-space: normal; text-align: center; pointer-events: none;
+  background: linear-gradient(180deg, rgba(34,34,38,0.985), rgba(14,14,16,0.985));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1), inset 0 1px 0 rgba(255,255,255,0.2), inset 0 0 0 1px rgba(var(--c), 0.16),
+    0 24px 60px rgba(0,0,0,0.6), 0 0 54px rgba(var(--c), 0.16);
+  opacity: 0; transform: translateX(calc(-50% + var(--shift, 0px))) translateY(10px) scale(0.9); transform-origin: 50% calc(100% - var(--below));
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease; will-change: transform, opacity; }
+.vcred-glass::before { content: ''; position: absolute; left: 22%; right: 22%; top: 0; height: 1px;
+  background: linear-gradient(90deg, rgba(var(--c), 0), rgba(var(--c), 0.9), rgba(var(--c), 0)); }
+.vcred-say { display: block; font-size: 14px; font-weight: 500; line-height: 1.45; letter-spacing: -0.008em; color: rgba(255,255,255,0.8);
+  text-wrap: pretty; opacity: 0; transform: translateY(6px); transition: opacity 0.2s ease, transform 0.4s cubic-bezier(0.22,1,0.36,1); }
+.vcred-item.has-say { cursor: pointer; }
+.vcred-item.has-say.is-on .vcred-glass { opacity: 1; pointer-events: auto; transform: translateX(calc(-50% + var(--shift, 0px))) scale(1); }
+/* An open chip is solid all over, and the strip above its entry belongs to it too, so the pointer can read it
+   without falling through to the entries behind. */
+.vcred-hold { position: absolute; left: 50%; bottom: 100%; width: var(--cw, ${CHIP}px); height: 150px; display: none;
+  transform: translateX(calc(-50% + var(--shift, 0px))); }
+.vcred-item.has-say.is-on .vcred-hold { display: block; }
+.vcred-item.has-say.is-on .vcred-say { opacity: 1; transform: none; transition-delay: 0.1s; }
+.vcred-item.has-say.is-on .vcred-in { transform: translate(var(--shift, 0px), var(--ty, -40px)) scale(1.12); filter: none; }
+
+.vcred-stat { --head: 74px; }
+.vcred-stat .vcred-in { gap: 12px; text-align: left; }
+.vcred-fig { font-family: 'Instrument Serif', 'Times New Roman', serif; font-style: italic; font-weight: 400; font-size: 34px;
+  line-height: 1; letter-spacing: -0.01em; color: #fff; }
+.vcred-item:not(.is-on) .vcred-fig { color: rgba(255,255,255,0.92); }
+.vcred.has-on .vcred-item:not(.is-on) .vcred-fig { color: rgba(255,255,255,0.4); }
+.vcred-cap { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; font-weight: 500; letter-spacing: -0.005em; line-height: 1;
+  color: rgba(255,255,255,0.72); transition: color 0.25s ease; }
+.vcred.has-on .vcred-item:not(.is-on) .vcred-cap { color: rgba(255,255,255,0.3); }
+.vcred-when { font-size: 12px; font-weight: 500; letter-spacing: -0.005em; color: rgba(255,255,255,0.42); }
+.vcred-in svg.vcred-team { width: 26px; height: 26px; margin-right: -2px; }
+
+.vcred.is-still .vcred-view { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.vcred.is-still .vcred-view::-webkit-scrollbar { display: none; }
+.vcred.is-still .vcred-track { will-change: auto; }
+@media (max-width: 640px) {
+  .vcred { height: 76px; --fade: 6%; --below: 42px; }
+  .vcred-track { height: 76px; }
+  .vcred-item { font-size: 15.5px; padding: 0 22px; }
+  .vcred-in { gap: 9px; }
+  .vcred-in svg { width: 20px; height: 20px; }
+  .vcred-mark { width: 22px; height: 22px; }
+  .vcred-fig { font-size: 29px; }
+  .vcred-cap { font-size: 12.5px; }
+  .vcred-say { font-size: 13.5px; }
+  .vcred-glass { padding-left: 18px; padding-right: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vcred-in, .vcred-glass, .vcred-say { transition: none; }
+}
+`;
+
+// Our own pages as round glass buttons (the footer). They come forward the way the roll's entries do.
+const SOCIAL_CSS = `
+.vsoc { display: flex; gap: 12px; }
+.vsoc a { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
+  color: rgba(255,255,255,0.72); background: linear-gradient(180deg, rgba(255,255,255,0.09), rgba(255,255,255,0.025));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12), inset 0 1px 0 rgba(255,255,255,0.14);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); outline: none;
+  transition: transform 0.42s cubic-bezier(0.3, 1.36, 0.5, 1), box-shadow 0.3s ease, color 0.25s ease; }
+.vsoc svg { width: 19px; height: 19px; fill: currentColor; display: block; }
+.vsoc a:hover, .vsoc a:focus-visible { transform: scale(1.16); color: rgb(var(--c));
+  box-shadow: inset 0 0 0 1px rgba(var(--c), 0.55), inset 0 1px 0 rgba(255,255,255,0.2), 0 0 26px rgba(var(--c), 0.38); }
+.vsoc a:active { transform: scale(1.06); }
+@media (prefers-reduced-motion: reduce) { .vsoc a { transition: none; } }
+`;
+export function SocialIcons({ style }) {
+  return (
+    <div className="vsoc" style={style}>
+      <style>{SOCIAL_CSS}</style>
+      {VORA_SOCIALS.map((s) => (
+        <a key={s.id} href={s.href} target="_blank" rel="noopener noreferrer" aria-label={`${s.handle} on ${s.label}`} title={s.label} style={{ '--c': s.rgb }}>
+          <Glyph id={s.id} />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function Glyph({ id }) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={BRAND_ICONS[id]} /></svg>;
+}
+
+// the team chip's mark: three people, the middle one forward
+function TeamGlyph() {
+  return (
+    <svg className="vcred-team" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="8.2" r="3.3" /><path d="M5.6 20v-.9c0-3.4 2.9-5.9 6.4-5.9s6.4 2.5 6.4 5.9v.9z" />
+      <g opacity="0.55">
+        <circle cx="4.4" cy="10.4" r="2.2" /><path d="M.6 20v-.7c0-2.3 1.5-4 3.7-4.3-.8 1.2-1.3 2.6-1.3 4.1v.9z" />
+        <circle cx="19.6" cy="10.4" r="2.2" /><path d="M23.4 20v-.7c0-2.3-1.5-4-3.7-4.3.8 1.2 1.3 2.6 1.3 4.1v.9z" />
+      </g>
+    </svg>
+  );
+}
+
+function Item({ item, live, on, onOn, onPoint, onOff, onBlur, onTap }) {
+  const stat = item.kind === 'stat';
+  const label = stat ? (
+    <span className="vcred-in">
+      {item.team && <TeamGlyph />}
+      <span className="vcred-fig">{item.figure}</span>
+      <span className="vcred-cap">
+        <span>{item.line}</span>
+        <span className="vcred-when">{item.when}</span>
+      </span>
+    </span>
+  ) : (
+    <span className="vcred-in">
+      {item.mark ? <span className="vcred-mark" style={{ '--mark': `url(${item.mark})` }} aria-hidden="true" /> : <Glyph id={item.id} />}
+      {item.bare ? <span style={SR}>{item.name}</span> : <span>{item.name}</span>}
+      {item.href && <span className="vcred-go" aria-hidden="true">↗</span>}
+    </span>
+  );
+  const shared = {
+    className: `vcred-item${stat ? ' vcred-stat' : ''}${item.say ? ' has-say' : ''}${on ? ' is-on' : ''}`,
+    style: { '--c': item.rgb },
+    tabIndex: live ? 0 : -1,
+    onPointerEnter: (e) => { if (e.pointerType !== 'touch') onPoint(e.currentTarget, e); },
+    onPointerMove: (e) => { if (e.pointerType !== 'touch') onPoint(e.currentTarget, e); },
+    onPointerLeave: (e) => { if (e.pointerType !== 'touch') onOff(e); },
+    onFocus: (e) => { if (e.currentTarget.matches(':focus-visible')) onOn(e.currentTarget); },
+    onBlur: () => onBlur(),
+  };
+  if (item.href) {
+    return (
+      <a {...shared} href={item.href} target="_blank" rel="noopener noreferrer" aria-label={`${item.handle} on ${item.name}`}>
+        {label}
+      </a>
+    );
+  }
+  return (
+    <button {...shared} type="button" aria-expanded={on} onClick={(e) => onTap(e.currentTarget)}>
+      <span className="vcred-glass"><span className="vcred-say">{item.say}</span></span>
+      <span className="vcred-hold" aria-hidden="true" />
+      {label}
+    </button>
+  );
+}
+const SR = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+
+export default function CredBar({ style }) {
+  const rootRef = useRef(null);
+  const trackRef = useRef(null);
+  const setRef = useRef(null);
+  const [copies, setCopies] = useState(2);
+  const [still] = useState(() => quietDevice());
+  const [on, setOn] = useState(null);             // 'set:id' of the entry that is forward
+  const live = useRef({ anim: null, rate: 1, want: 1, raf: 0, last: 0, off: 0, touch: false, on: null, el: null,
+    since: 0, wait: 0, cand: null, x: 0, y: 0, at: 0, speed: 0, scrolled: -1e9, gx: -1, gy: -1, movedAt: 0,
+    px: -1, py: -1, kb: null, shut: null, openedAt: 0, openY: 0, follow: 0, going: false });
+
+  // the belt: one set's width, as many copies as cover the bar twice, one animation the length of a set
+  useLayoutEffect(() => {
+    const root = rootRef.current, track = trackRef.current, set = setRef.current;
+    if (!root || !track || !set || still) return undefined;
+    const L = live.current;
+    let width = 0;
+    const build = () => {
+      const w = set.getBoundingClientRect().width;
+      if (!w) return;
+      const need = Math.max(2, Math.ceil(root.clientWidth / w) + 1);
+      setCopies((n) => (n === need ? n : need));
+      if (Math.abs(w - width) < 0.5 && L.anim) return;
+      const at = L.anim && width ? ((L.anim.currentTime || 0) % (width / PACE * 1000)) / (width / PACE * 1000) : 0;
+      width = w;
+      L.anim?.cancel();
+      if (!track.animate) return;
+      L.anim = track.animate(
+        [{ transform: 'translate3d(0,0,0)' }, { transform: `translate3d(${-w}px,0,0)` }],
+        { duration: (w / PACE) * 1000, iterations: Infinity, easing: 'linear' },
+      );
+      L.anim.currentTime = at * (w / PACE) * 1000;
+      L.anim.playbackRate = L.rate;
+    };
+    const ro = new ResizeObserver(build);
+    ro.observe(set); ro.observe(root);
+    build();
+    document.fonts?.ready?.then(build).catch(() => {});
+    return () => { ro.disconnect(); L.anim?.cancel(); L.anim = null; cancelAnimationFrame(L.raf); L.raf = 0; clearTimeout(L.off); clearInterval(L.follow); L.follow = 0; };
+  }, [still]);
+
+  // the belt's pace eases; it never snaps to a stop or a start
+  const run = () => {
+    const L = live.current;
+    if (L.raf) return;
+    const tick = (now) => {
+      L.raf = 0;
+      const dt = Math.min(0.05, (now - (L.last || now)) / 1000);
+      L.last = now;
+      L.rate += (L.want - L.rate) * (1 - Math.exp(-dt * (L.want < L.rate ? EASE_DOWN : EASE_UP)));
+      if (Math.abs(L.want - L.rate) < 0.004) L.rate = L.want;
+      if (L.anim) L.anim.playbackRate = L.rate;
+      if (L.rate !== L.want) L.raf = requestAnimationFrame(tick); else L.last = 0;
+    };
+    L.raf = requestAnimationFrame(tick);
+  };
+
+  // A chip opens where its entry stands, but never into the faded ends of the belt: it is moved sideways to fit, and
+  // told how far its heading has to rise (the chip's own height decides).
+  const fit = (el) => {
+    const root = rootRef.current, glass = el.querySelector('.vcred-glass');
+    if (!root || !glass) return;
+    const r = root.getBoundingClientRect(), b = el.getBoundingClientRect();
+    const look = getComputedStyle(root);
+    const fade = parseFloat(look.getPropertyValue('--fade')) / 100 || 0.09;
+    const below = parseFloat(look.getPropertyValue('--below')) || 62;
+    const lo = r.left + r.width * fade + 6, hi = r.right - r.width * fade - 6;
+    const cw = Math.min(CHIP, hi - lo);
+    el.style.setProperty('--cw', `${cw.toFixed(0)}px`);
+    const cx = b.left + b.width / 2;
+    const shift = Math.min(hi - cw / 2, Math.max(lo + cw / 2, cx)) - cx;
+    el.style.setProperty('--shift', `${shift.toFixed(1)}px`);
+    const head = parseFloat(getComputedStyle(glass).paddingTop) || 56;
+    el.style.setProperty('--ty', `${(below + head / 2 + 2 - glass.offsetHeight).toFixed(1)}px`);
+  };
+  // is this entry still on the belt, or has it ridden off an end?
+  const onBelt = (el) => {
+    const root = rootRef.current;
+    if (!root || !el.isConnected) return false;
+    const r = root.getBoundingClientRect(), b = el.getBoundingClientRect(), cx = b.left + b.width / 2;
+    return cx > r.left + 10 && cx < r.right - 10;
+  };
+  const shut = () => {
+    const L = live.current;
+    clearTimeout(L.off); clearInterval(L.follow);
+    L.follow = 0; L.on = null; L.el = null; L.kb = null; L.going = false; L.want = 1;
+    setOn(null);
+    run();
+  };
+  // While a chip is open the belt still crawls, so the chip is kept inside the belt's clear middle as it rides, and
+  // let go when its entry reaches an end.
+  const follow = () => {
+    const L = live.current;
+    if (!L.on || !L.el) return;
+    if (!onBelt(L.el)) { shut(); return; }
+    fit(L.el);
+  };
+  const open = (el, key) => {
+    const L = live.current;
+    clearTimeout(L.off);
+    L.going = false;
+    fit(el);
+    if (L.on !== key) { L.openedAt = performance.now(); L.openY = window.scrollY; }
+    L.want = still ? 1 : CRAWL; L.on = key; L.el = el;
+    setOn(key);
+    run();
+    if (!L.follow) L.follow = setInterval(follow, 180);
+  };
+  const close = (wait = 0) => {
+    const L = live.current;
+    clearTimeout(L.off);
+    const key = L.on;
+    // a moment's grace, so crossing from one entry to the next never restarts the belt
+    L.off = setTimeout(() => { if (L.on === key) shut(); }, wait);
+  };
+  // The pointer is on an entry. Is it resting there, or passing through?
+  const point = (el, key, e) => {
+    const L = live.current;
+    if (L.touch) return;
+    const moved = e.clientX !== L.px || e.clientY !== L.py;
+    L.px = e.clientX; L.py = e.clientY;
+    if (L.shut === key) return;                                   // just closed with a click: wait for the pointer to go and come back
+    if (L.on && L.on !== key && !moved) return;                   // the belt slid this entry under a still pointer
+    const now = performance.now();
+    if (L.at) {
+      const dt = Math.max(1, now - L.at), v = Math.hypot(e.clientX - L.x, e.clientY - L.y) / dt;
+      L.speed = dt > 120 ? v : L.speed * 0.5 + v * 0.5;
+    }
+    L.x = e.clientX; L.y = e.clientY; L.at = now;
+    clearTimeout(L.off); L.going = false;
+    if (L.on) { if (L.on !== key) open(el, key); return; }       // already answering: go from entry to entry at once
+    if (!L.since) L.since = now;
+    L.cand = { el, key };
+    if (!L.wait) L.wait = setTimeout(judge, LINGER);
+  };
+  const judge = () => {
+    const L = live.current;
+    L.wait = 0;
+    if (!L.cand || L.on) return;
+    const now = performance.now();
+    const speed = now - L.at > 80 ? 0 : L.speed;                 // no movement lately: it has stopped
+    const need = Math.max(LINGER - (now - L.since), AFTER_SCROLL - (now - L.scrolled), speed > SLOW ? 90 : 0);
+    if (need > 0) { L.wait = setTimeout(judge, Math.max(30, need)); return; }
+    // The page scrolled the belt under a pointer that has not moved since: that is not a visitor pointing at it.
+    // (The browser reports the pointer again after a scroll, at the very same place.) The next real move asks again.
+    if (L.movedAt < L.scrolled) return;
+    if (!L.cand.el.matches(':hover')) { leave(); return; }       // the page moved it away without telling us
+    open(L.cand.el, L.cand.key);
+  };
+  const leave = () => {
+    const L = live.current;
+    clearTimeout(L.wait); L.wait = 0; L.cand = null; L.since = 0; L.at = 0; L.speed = 0;
+  };
+  const away = (e) => {
+    const L = live.current;
+    L.shut = null;
+    // the belt carried the entry out from under a pointer that has not moved: nobody left
+    if (e && L.on && e.clientX === L.gx && e.clientY === L.gy && performance.now() - L.movedAt > 60) return;
+    if (L.on) { if (L.kb !== L.on) close(70); L.since = 0; return; }
+    // a moment's grace here too: crossing from entry to entry is still "on the belt"
+    clearTimeout(L.off);
+    L.off = setTimeout(() => { if (!L.on) leave(); }, 70);
+  };
+  // on a phone a tap opens a chip and a second tap, or a tap anywhere else, closes it
+  const tap = (el, key) => {
+    const L = live.current;
+    if (!L.touch) {
+      // a click opens at once; a click on a chip that has been open a moment closes it, and it stays closed until
+      // the pointer has gone and come back (or it would open again under the pointer)
+      if (L.on !== key) open(el, key);
+      else if (performance.now() - L.openedAt > 450) { L.shut = key; shut(); }
+      return;
+    }
+    if (L.on === key) close(); else open(el, key);
+  };
+  // focus that leaves closes only what the keyboard opened, never a chip the pointer is holding
+  const blur = (key) => {
+    const L = live.current;
+    if (L.kb === key && L.on === key) close(70);
+    if (L.kb === key) L.kb = null;
+  };
+  useEffect(() => {
+    const L = live.current;
+    const onDown = (e) => {
+      L.touch = e.pointerType === 'touch';
+      if (L.touch && L.on && !e.target.closest?.('.vcred-item')) close();
+    };
+    // a page that scrolls is a visitor going somewhere else: let go, and wait before answering again
+    const onScroll = () => {
+      L.scrolled = performance.now();
+      // a nudge of the wheel while reading a chip is not "going somewhere else"
+      if (L.on && !L.touch && L.kb !== L.on && Math.abs(window.scrollY - L.openY) > 40) { close(); leave(); }
+    };
+    const onMove = (e) => {
+      if (e.clientX === L.gx && e.clientY === L.gy) return;
+      L.gx = e.clientX; L.gy = e.clientY; L.movedAt = performance.now();
+      // a real move that is on no entry at all: the visitor has left the chip (its entry may have slid away
+      // earlier without the belt hearing of it)
+      if (L.on && !L.touch && L.kb !== L.on && !L.going && e.pointerType !== 'touch' && !e.target?.closest?.('.vcred-item')) {
+        L.going = true;
+        close(70);
+      }
+    };
+    window.addEventListener('pointerdown', onDown, { passive: true, capture: true });
+    window.addEventListener('pointermove', onMove, { passive: true, capture: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onDown, { capture: true });
+      window.removeEventListener('pointermove', onMove, { capture: true });
+      window.removeEventListener('scroll', onScroll);
+      clearTimeout(L.wait); clearTimeout(L.off); clearInterval(L.follow); L.follow = 0;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const sets = still ? 1 : copies;
+  return (
+    <div ref={rootRef} className={`vcred${still ? ' is-still' : ''}${on ? ' has-on' : ''}`} style={style} role="group" aria-label="Where our work runs">
+      <style>{CSS}</style>
+      <div className="vcred-view">
+        <div ref={trackRef} className="vcred-track">
+          {Array.from({ length: sets }, (_, n) => (
+            <div key={n} ref={n === 0 ? setRef : undefined} className="vcred-set" aria-hidden={n > 0 || undefined}>
+              {ITEMS.map((item) => {
+                const key = `${n}:${item.id}`;
+                return (
+                  <Item
+                    key={item.id}
+                    item={item}
+                    live={n === 0}
+                    on={on === key}
+                    onOn={(el) => { if (!live.current.touch) { live.current.kb = key; open(el, key); } }}
+                    onPoint={(el, e) => point(el, key, e)}
+                    onOff={(e) => { if (!live.current.touch) away(e); }}
+                    onBlur={() => blur(key)}
+                    onTap={(el) => tap(el, key)}
+                  />
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,17 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
+import CredBar, { SocialIcons } from "./motion/CredBar.jsx";
+import { quietDevice } from "./motion/quiet.js";
+import B2BPanel from "./motion/B2BPanel.jsx";
+import MoreTile, { MORE_TILE_CSS } from "./motion/MoreTile.jsx";
+import HeroStats, { HERO_LINE } from "./motion/HeroStats.jsx";
+import HiringFlags from "./motion/HiringFlags.jsx";
+import HeroField from "./motion/HeroField.jsx";
+import VideoTestimonials from "./motion/TestimonialVideos.jsx";
+
+// The footer's wordmark is at the very end of the page: its code comes after the first paint, in its own file.
+const FooterMark = lazy(() => import("./motion/FooterMark.jsx"));
+const HeroMark = lazy(() => import("./motion/HeroMark.jsx"));
 
 /* ═════════════════════════════════════════════════════════════════
    VORA — CAREERS
@@ -17,6 +29,8 @@ const BRAND = {
 };
 
 const LOGO_SRC = "/vora-logo.png";
+// The hero's four numbers at the sides of the page: off since they moved into the belt (set true to bring them back).
+const HERO_SIDE_NUMBERS = false;
 
 /* CMS endpoint root. The Vora Internal Portal exposes /api/vora/* read
    endpoints (CORS-open, 60s SWR). When unreachable, the public site
@@ -49,7 +63,10 @@ const VORA_API = (isFunnelHost() && FUNNEL_API_PROXY)
     "https://vora-internal-portal.pages.dev");
 
 /* Default tagline copy — used when the CMS doesn't return overrides. */
-const DEFAULT_TAGLINE_BEFORE = "Making money should be fun. We go viral with AI. ";
+/* The headline (2026-12-08; before that the line read "Making money should be fun.
+   We go viral with AI. Hiring globally."). */
+const DEFAULT_HEADLINE = "Attention is currency.";
+const DEFAULT_TAGLINE_BEFORE = "We go viral with AI. ";
 const DEFAULT_TAGLINE_GREEN = "Hiring";
 const DEFAULT_TAGLINE_AFTER = " globally.";
 
@@ -943,7 +960,7 @@ const SEED_ABOUT_SECTIONS = [
   { id: "results", title: "Stats",            color: BRAND.magenta },
   {
     id: "biz",
-    title: "Talkin' Business",
+    title: "B2B",
     color: BRAND.ember,
     body:
       "Vora is currently pushing the frontier of what is possible with generative AI marketing. To our understanding, no other group is accomplishing the feats and growth that we are purely with AI.\n\nIf you have a product that you believe is worthy of being bootstrapped with this type of organic marketing, reach out here describing the opportunity. A call will be set up with one of our founders if we believe it makes sense.",
@@ -1200,6 +1217,8 @@ function VoraLogo({ height = 32 }) {
           objectFit: "cover",
           objectPosition: "center",
           display: "block",
+          // the picture logo, lit to match the drawn one in the hero (motion/wordmark.js, neon())
+          filter: "saturate(1.12) brightness(1.14)",
         }}
         draggable={false}
       />
@@ -1277,23 +1296,41 @@ function TopBar({ onBusinessClick }) {
         right: 0,
         zIndex: 100,
         padding: "16px 24px",
-        opacity: show ? 1 : 0,
-        pointerEvents: show ? "auto" : "none",
-        transition: "opacity 0.4s ease",
-        background:
-          "linear-gradient(to bottom, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.5) 60%, rgba(0,0,0,0))",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
+        // The links are there from the first paint. The small logo and the dark backing arrive once the hero's own
+        // logo has scrolled away.
+        animation: "voraFade 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.5s both",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
         gap: 16,
       }}
     >
+      <div
+        aria-hidden
+        style={{
+          position: "absolute",
+          inset: 0,
+          opacity: show ? 1 : 0,
+          transition: "opacity 0.4s ease",
+          pointerEvents: "none",
+          background:
+            "linear-gradient(to bottom, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.5) 60%, rgba(0,0,0,0))",
+          backdropFilter: "blur(12px)",
+          WebkitBackdropFilter: "blur(12px)",
+        }}
+      />
       <a
         href="#top"
         aria-label="Top of page"
-        style={{ display: "inline-flex", textDecoration: "none" }}
+        tabIndex={show ? 0 : -1}
+        style={{
+          position: "relative",
+          display: "inline-flex",
+          textDecoration: "none",
+          opacity: show ? 1 : 0,
+          pointerEvents: show ? "auto" : "none",
+          transition: "opacity 0.4s ease",
+        }}
       >
         <VoraLogo height={isMobile ? 22 : 26} />
       </a>
@@ -1301,6 +1338,7 @@ function TopBar({ onBusinessClick }) {
       <nav
         aria-label="Section navigation"
         style={{
+          position: "relative",
           display: "flex",
           alignItems: "center",
           gap: isMobile ? 14 : 24,
@@ -1363,19 +1401,28 @@ function useResponsive() {
 }
 
 function Hero({ meta }) {
-  const { w } = useResponsive();
+  const { w, h } = useResponsive();
   const isMobile = w <= 640;
+  const headline = meta?.headline || DEFAULT_HEADLINE;
   const taglineBefore = meta?.taglineBefore || DEFAULT_TAGLINE_BEFORE;
   const taglineGreen = meta?.taglineGreen || DEFAULT_TAGLINE_GREEN;
   const taglineAfter = meta?.taglineAfter || DEFAULT_TAGLINE_AFTER;
   const primaryLabel = meta?.primaryButtonLabel || "Job Opportunities";
+  const [quiet] = useState(() => quietDevice());
+  const [markLive, setMarkLive] = useState(false);
   const logoH = isMobile
     ? Math.max(64, Math.min(96, w * 0.22))
-    : Math.max(110, Math.min(220, w * 0.15));
+    : Math.max(110, Math.min(220, w * 0.15, h - 560));
+  // A click anywhere on the hero: the asterisk turns once and a ring runs out through the dots (HeroMark and
+  // HeroField listen for this). Nothing listens on a device that asks for less motion.
+  const onHeroClick = (e) => {
+    try { window.dispatchEvent(new CustomEvent("vora:hero-click", { detail: { x: e.clientX, y: e.clientY } })); } catch { /* an old browser: no effect */ }
+  };
 
   return (
     <section
       id="top"
+      onClick={onHeroClick}
       style={{
         minHeight: "100svh",
         position: "relative",
@@ -1384,55 +1431,78 @@ function Hero({ meta }) {
         alignItems: "center",
         justifyContent: "center",
         padding: isMobile
-          ? "calc(env(safe-area-inset-top) + 56px) 22px calc(env(safe-area-inset-bottom) + 32px)"
-          : "120px 24px 100px",
+          ? "calc(env(safe-area-inset-top) + 56px) 22px calc(env(safe-area-inset-bottom) + 108px)"
+          : "120px 24px 132px",
         boxSizing: "border-box",
       }}
     >
-      <div
-        aria-hidden
-        style={{
-          position: "absolute",
-          inset: 0,
-          background:
-            "radial-gradient(ellipse 80% 60% at 50% 40%, rgba(235,179,6,0.07) 0%, rgba(0,0,0,0) 60%)",
-          pointerEvents: "none",
-          animation: "voraBreath 14s ease-in-out infinite",
-          willChange: "transform, opacity",
-        }}
-      />
+      {/* Background: black, with a dot field that lights around the pointer (motion/HeroField.jsx). The loose 3D
+          asterisks (HeroStars in motion/HeroMark.jsx) were taken off the page 2026-12-08; the component is kept. */}
+      <HeroField still={quiet} phone={isMobile} />
 
       <Reveal>
         <div style={{ display: "flex", justifyContent: "center" }}>
-          <VoraLogo height={logoH} />
+          {/* The logo picture paints first; the solid, lit wordmark is drawn on the same outlines and takes over. */}
+          <div data-fx-quiet style={{ position: "relative" }}>
+            <div style={{ opacity: markLive ? 0 : 1, transition: "opacity 0.2s ease 0.3s" }}>
+              <VoraLogo height={logoH} />
+            </div>
+            {!quiet && (
+              <Suspense fallback={null}>
+                <HeroMark height={logoH} onLive={() => setMarkLive(true)} />
+              </Suspense>
+            )}
+          </div>
         </div>
       </Reveal>
 
       <Reveal delay={0.18}>
         <h1
+          data-fx-quiet
+          className="vora-h1-3d"
           style={{
-            margin: isMobile ? "30px 0 0" : "44px 0 0",
-            maxWidth: 760,
+            margin: isMobile ? "30px 0 0" : "46px 0 0",
+            maxWidth: 900,
+            textAlign: "center",
+            fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+            fontWeight: 700,
+            fontSize: "clamp(31px, 4.3vw, 58px)",
+            lineHeight: 1.04,
+            letterSpacing: "-0.04em",
+            color: "#fff",
+            textWrap: "balance",
+          }}
+        >
+          {headline}
+        </h1>
+        <p
+          data-fx-quiet
+          style={{
+            margin: isMobile ? "14px 0 0" : "18px 0 0",
             textAlign: "center",
             fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
             fontWeight: 500,
-            fontSize: "clamp(18px, 2.4vw, 24px)",
+            fontSize: "clamp(16.5px, 1.7vw, 20px)",
             lineHeight: 1.4,
             letterSpacing: "-0.012em",
-            color: "rgba(255,255,255,0.9)",
+            color: "rgba(255,255,255,0.72)",
           }}
         >
           {taglineBefore}
-          <span
-            style={{
-              color: "#22C55E",
-              textShadow: "0 0 8px rgba(34,197,94,0.18)",
-            }}
-          >
-            {taglineGreen}
+          {/* "Hiring globally." and its flags stay together: if the line is too long they move down as one piece. */}
+          <span style={{ display: "inline-block", whiteSpace: "nowrap" }}>
+            <span
+              style={{
+                color: "#22C55E",
+                textShadow: "0 0 8px rgba(34,197,94,0.18)",
+              }}
+            >
+              {taglineGreen}
+            </span>
+            {taglineAfter}
+            <HiringFlags />
           </span>
-          {taglineAfter}
-        </h1>
+        </p>
       </Reveal>
 
       {/* One CTA. The "Businesses looking to connect" button was retired
@@ -1440,6 +1510,7 @@ function Hero({ meta }) {
       <Reveal delay={0.36}>
         <div
           className="vora-hero-ctas"
+          data-fx-quiet
           style={{
             display: "flex",
             flexDirection: "column",
@@ -1448,40 +1519,39 @@ function Hero({ meta }) {
             marginTop: isMobile ? 30 : 40,
           }}
         >
-          <a
-            href="#opportunities-intro"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 12,
-              padding: "15px 32px",
-              background: "#fff",
-              color: "#000",
-              borderRadius: 999,
-              // The page's reading face instead of wide-tracked uppercase
-              // mono, so the one CTA reads at a glance.
-              fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
-              fontSize: 15.5,
-              fontWeight: 600,
-              letterSpacing: "-0.01em",
-              textDecoration: "none",
-              boxShadow: "0 12px 32px rgba(255,255,255,0.08)",
-              transition: "transform 0.25s cubic-bezier(0.22,1,0.36,1), box-shadow 0.25s ease",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = "translateY(-2px)";
-              e.currentTarget.style.boxShadow = "0 18px 42px rgba(255,255,255,0.14)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = "translateY(0)";
-              e.currentTarget.style.boxShadow = "0 12px 32px rgba(255,255,255,0.08)";
-            }}
-          >
+          {/* The one button, made to look pressable: a lit top, an edge underneath, it rises under the pointer and
+              goes down when pressed (.vora-cta in the page's style block). */}
+          <a href="#opportunities-intro" className="vora-cta">
             {primaryLabel}
-            <span style={{ fontSize: 16 }}>→</span>
+            <span className="vora-cta-go" aria-hidden>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 1.5v9M2.2 6.8 6 10.5l3.8-3.7" />
+              </svg>
+            </span>
           </a>
+          {/* "Full organic social media specialization" stood here until 2026-12-08; it now leads the Operations panel. */}
         </div>
       </Reveal>
+
+      {/* The four numbers stood here, at the sides of the page (motion/HeroStats.jsx, kept). Since 2026-12-08 they
+          ride the belt below as chips of their own (motion/CredBar.jsx), so the hero is the words and the button. */}
+      {HERO_SIDE_NUMBERS && <HeroStats still={quiet} />}
+
+      {/* Where the work runs, our reach, and our own pages (motion/CredBar.jsx). */}
+      <div
+        data-fx-quiet
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: isMobile ? "calc(env(safe-area-inset-bottom) + 18px)" : 30,
+          animation: "voraFade 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.7s both",
+        }}
+      >
+        {/* a hairline over the roll, with a light that travels along it */}
+        <div aria-hidden className="vora-roll-line"><span /></div>
+        <CredBar />
+      </div>
     </section>
   );
 }
@@ -1494,50 +1564,20 @@ function Hero({ meta }) {
    controls. preload="metadata" keeps initial payload tiny. */
 function OpportunitiesIntro() {
   const b = BRAND.gold;
-  const wrapRef = useRef(null);
   const videoRef = useRef(null);
-  const [muted, setMuted] = useState(true);
-  const [interacted, setInteracted] = useState(false);
-
-  // IntersectionObserver — play when ≥60% of the player is on screen
-  // (i.e. roughly centered in the viewport at the standard 880px frame),
-  // pause when it scrolls out. Threshold list lets us read intersectionRatio
-  // continuously instead of just edges. Once the user has tapped to unmute
-  // we still gate playback on visibility so scrolling away pauses, but we
-  // don't fight a manual pause: if they paused via native controls and
-  // it's still in view, we leave it alone.
-  useEffect(() => {
-    const el = wrapRef.current;
-    const v = videoRef.current;
-    if (!el || !v || typeof IntersectionObserver === "undefined") return;
-    let inView = false;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          inView = entry.intersectionRatio >= 0.6;
-          if (inView) {
-            const p = v.play();
-            if (p && typeof p.catch === "function") p.catch(() => {});
-          } else if (!v.paused) {
-            v.pause();
-          }
-        }
-      },
-      { threshold: [0, 0.6, 1] },
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
-
-  const onUnmute = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = false;
-    v.volume = 1;
-    setMuted(false);
-    setInteracted(true);
-    const p = v.play();
-    if (p && typeof p.catch === "function") p.catch(() => {});
+  // Since 2026-12-08 this is the site's own player (VoraVideo, `ambient`: it plays without sound while it is on
+  // screen, as before) in the same glass as a role's clip, so the pill, the controls and the large view match the
+  // rest of the page. Before that it was a bare <video> that showed the browser's controls after the first tap.
+  const [pop, setPop] = useState(false);
+  const openPop = () => { try { if (videoRef.current) videoRef.current.pause(); } catch { /* */ } setPop(true); };
+  const closePop = (t) => {
+    setPop(false);
+    if (videoRef.current && Number.isFinite(t)) { try { videoRef.current.currentTime = t; } catch { /* */ } }
+  };
+  // Played all the way through: drop the visitor at the open jobs list (its scrollMarginTop clears the top bar).
+  const toJobs = () => {
+    const target = typeof document !== "undefined" ? document.getElementById("positions") : null;
+    if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
@@ -1546,117 +1586,41 @@ function OpportunitiesIntro() {
       style={{
         // Tight bottom padding so on mobile (especially in IG's in-app
         // browser where viewport height is tight) the next section's
-        // "open j*bs ↳" header peeks just below the video — gives the
-        // visitor a visual cue that there's more to scroll to instead
-        // of feeling like the video is the whole story.
+        // "open j*bs" header peeks just below the video: a visual cue
+        // that there's more to scroll to.
         padding: "80px 24px 16px",
         scrollMarginTop: 72,
       }}
     >
       <div style={{ maxWidth: 1100, margin: "0 auto", display: "flex", justifyContent: "center" }}>
         <Reveal>
-          <div
-            ref={wrapRef}
-            onClick={muted ? onUnmute : undefined}
-            style={{
-              position: "relative",
-              width: "100%",
-              maxWidth: 880,
-              aspectRatio: "16 / 9",
-              borderRadius: 16,
-              overflow: "hidden",
-              background: "#000",
-              border: `1px solid rgba(${b.rgb},0.18)`,
-              boxShadow: `0 24px 64px rgba(${b.rgb},0.12), 0 0 0 1px rgba(255,255,255,0.04)`,
-              cursor: muted ? "pointer" : "default",
-            }}
-          >
-            <video
-              ref={videoRef}
+          <div className="vora-clip-plain" style={{ width: "min(880px, calc(100vw - 48px))" }}>
+            <VoraVideo
               src="/opportunities-intro.mp4"
               poster="/opportunities-intro-poster.jpg"
-              muted
-              playsInline
-              preload="metadata"
-              controls={interacted}
-              onEnded={() => {
-                // Video played all the way through → drop the visitor at
-                // the open jobs list. `scrollIntoView` is supported on
-                // every modern desktop + mobile browser; `block: "start"`
-                // lands on the section header just below the sticky
-                // top bar (its scrollMarginTop handles the offset).
-                const target = typeof document !== "undefined"
-                  ? document.getElementById("positions")
-                  : null;
-                if (target && typeof target.scrollIntoView === "function") {
-                  target.scrollIntoView({ behavior: "smooth", block: "start" });
-                }
-              }}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                display: "block",
-                background: "#000",
-              }}
+              aspect="16 / 9"
+              fit="cover"
+              accent={b}
+              videoRef={videoRef}
+              ambient
+              onEnded={toJobs}
+              onLarger={openPop}
+              largerWhen="started"
             />
-
-            {muted ? (
-              <div
-                aria-hidden
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  display: "flex",
-                  alignItems: "flex-end",
-                  justifyContent: "center",
-                  padding: 22,
-                  background:
-                    "linear-gradient(180deg, rgba(0,0,0,0) 60%, rgba(0,0,0,0.45) 100%)",
-                  pointerEvents: "none",
-                }}
-              >
-                <div
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 10,
-                    padding: "10px 18px 10px 14px",
-                    borderRadius: 999,
-                    background: "rgba(0,0,0,0.62)",
-                    border: `1px solid rgba(${b.rgb},0.45)`,
-                    backdropFilter: "blur(10px)",
-                    WebkitBackdropFilter: "blur(10px)",
-                    color: "#fff",
-                    fontFamily: "'Switzer', sans-serif",
-                    fontSize: 13.5,
-                    fontWeight: 500,
-                    letterSpacing: "-0.005em",
-                    boxShadow: `0 0 22px rgba(${b.rgb},0.35)`,
-                  }}
-                >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke={b.hex}
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden
-                  >
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <path d="M16 9c1 1 1.5 2 1.5 3s-.5 2-1.5 3" />
-                    <path d="M19 6c2 2 3 4 3 6s-1 4-3 6" />
-                  </svg>
-                  Tap for sound
-                </div>
-              </div>
-            ) : null}
           </div>
         </Reveal>
       </div>
+      {pop && (
+        <Stage2VideoPopout
+          src="/opportunities-intro.mp4"
+          poster="/opportunities-intro-poster.jpg"
+          aspect="16 / 9"
+          accent={b}
+          startAt={videoRef.current ? videoRef.current.currentTime : 0}
+          onClose={closePop}
+          canTurn
+        />
+      )}
     </section>
   );
 }
@@ -1784,17 +1748,13 @@ function PositionsSection({ expanded, setExpanded, tier, geo, jobs: jobsProp }) 
               flexWrap: "wrap",
             }}
           >
-            <span aria-hidden>
+            <span aria-hidden className="vora-h1-3d" style={{ display: "inline-block" }}>
               open j
-              <span style={{ color: BRAND.gold.hex }}>*</span>
-              bs
+              <span style={{ WebkitTextFillColor: BRAND.gold.hex, color: BRAND.gold.hex }}>*</span>
+              bs:
             </span>
-            {/* Sleek curved arrow replacing the colon — swoops out
-                and down, ending in an arrowhead pointing at the
-                jobs list below. Tells the eye "keep going" without
-                needing a label. Subtle bobbing animation pulses the
-                cue for visitors who land on the page and pause. */}
-            <OpenJobsArrow />
+            {/* The curved arrow that pointed down at the list (OpenJobsArrow) was taken off 2026-12-08; the
+                component is kept. Each row now carries its own "this opens" mark (RowToggle). */}
           </h2>
         </Reveal>
 
@@ -1877,6 +1837,27 @@ function VoraGiftStyleInjector() {
   return null;
 }
 
+/* The mark at the end of every row that opens (job rows, the referral row, the chapters): a small switch, a white knob
+   in a sunk track, that slides across and fills with the row's colour when the row is open. History: a → that turned
+   downwards, then a plus/minus on a glass disc ("good because it communicates … toggleable, but … a little bit tacky …
+   more of a 3D look", James 2026-12-08). ?tog=caret and ?tog=plus draw the two other marks he was shown, as raised
+   keys. Styles: .vora-tog in the page's style block. */
+const ROW_MARK = (() => {
+  try {
+    const v = new URLSearchParams(window.location.search).get("tog");
+    return v === "caret" || v === "plus" ? v : "switch";
+  } catch { return "switch"; }
+})();
+function RowToggle({ open, hot, rgb, job = false }) {
+  return (
+    <span
+      aria-hidden
+      className={`vora-tog is-${ROW_MARK}${job ? " vora-tog-job" : ""}${hot ? " is-hot" : ""}${open ? " is-open" : ""}`}
+      style={{ "--c": rgb }}
+    />
+  );
+}
+
 function GiftGlyph({ size = 18, color = "#22C55E", haloColor = "rgba(34,197,94,0.55)" }) {
   return (
     <span className="vora-gift-glyph" aria-hidden style={{ width: size, height: size }}>
@@ -1926,7 +1907,9 @@ function ReferralRow({ index, expanded, onToggle }) {
   const accentHex = BRAND.gold.hex;
   return (
     <li
+      className={`vora-rowli${accent ? " is-hot" : ""}`}
       style={{
+        "--c": BRAND.gold.rgb,
         borderTop: index === 1 ? "1px solid rgba(255,255,255,0.08)" : undefined,
         borderBottom: "1px solid rgba(255,255,255,0.08)",
       }}
@@ -1961,17 +1944,16 @@ function ReferralRow({ index, expanded, onToggle }) {
           style={{
             margin: 0,
             fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
-            fontWeight: 600,
+            fontWeight: 700,
             fontSize: "clamp(28px, 5vw, 60px)",
             lineHeight: 1,
-            letterSpacing: "-0.038em",
-            color: accent ? "#fff" : "rgba(255,255,255,0.86)",
-            transition: "color 0.35s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)",
+            letterSpacing: "-0.044em",
             transform: accent ? "translateX(8px)" : "translateX(0)",
           }}
+          className={`vora-row-h${accent ? " is-hot" : ""}`}
         >
-          <span style={{ color: accentHex, marginRight: 14, transition: "color 0.3s ease" }}>*</span>
-          Know someone saucy?
+          <span style={{ color: accentHex, marginRight: 14 }}>*</span>
+          <span className="vora-row-title">Know someone saucy?</span>
         </h3>
         <span
           className="vora-pos-salary"
@@ -1981,8 +1963,8 @@ function ReferralRow({ index, expanded, onToggle }) {
             gap: 8,
             padding: "8px 14px",
             borderRadius: 999,
-            fontFamily: "'Geist Mono', monospace",
-            fontSize: 15,
+            fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+            fontSize: 15.5,
             fontWeight: 600,
             color: "#22C55E",
             background: accent
@@ -1999,23 +1981,7 @@ function ReferralRow({ index, expanded, onToggle }) {
           <GiftGlyph size={18} />
           Win&nbsp;$100
         </span>
-        <span
-          className="vora-pos-arrow"
-          aria-hidden
-          style={{
-            fontFamily: "'Switzer', sans-serif",
-            fontWeight: 400,
-            fontSize: 22,
-            color: accent ? accentHex : "rgba(255,255,255,0.4)",
-            transition: "transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), color 0.3s ease",
-            transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
-            width: 16,
-            textAlign: "center",
-            lineHeight: 1,
-          }}
-        >
-          →
-        </span>
+        <RowToggle open={expanded} hot={accent} rgb={BRAND.gold.rgb} job />
       </button>
 
       <ReferralPanel expanded={expanded} />
@@ -2128,54 +2094,33 @@ function ReferralPanel({ expanded }) {
               letterSpacing: "-0.01em",
             }}
           >
-            We're seeking smart and hungry individuals who are ready to learn,
-            work hard, and earn big — refer someone and if they're hired for
-            30 days+, we'll pay you <strong style={{ color: "#22C55E" }}>$100</strong>.
+            {/* Shortened 2026-12-08 from "We're seeking smart and hungry individuals who are ready to learn, work
+                hard, and earn big — refer someone and if they're hired for 30 days+, we'll pay you $100." */}
+            Refer someone smart and hungry. If they're hired for 30 days+, we pay
+            you <strong style={{ color: "#22C55E" }}>$100</strong>.
           </p>
         </div>
 
         {!link ? (
           <div style={{ display: "grid", gap: 14 }}>
             <div style={{ display: "grid", gap: 8 }}>
-              <label
-                htmlFor="referral-name"
-                style={{
-                  fontFamily: "'Geist Mono', monospace",
-                  fontSize: 11,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: "rgba(255,255,255,0.5)",
-                }}
-              >
-                Your name
-              </label>
               <input
                 id="referral-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="So we know who to send the $100 to"
+                placeholder="Your name"
+                aria-label="Your name"
                 style={referralInputStyle}
               />
             </div>
             <div style={{ display: "grid", gap: 8 }}>
-              <label
-                htmlFor="referral-email"
-                style={{
-                  fontFamily: "'Geist Mono', monospace",
-                  fontSize: 11,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  color: "rgba(255,255,255,0.5)",
-                }}
-              >
-                Your email
-              </label>
               <input
                 id="referral-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="we'll only use this to pay you out"
+                placeholder="Your email"
+                aria-label="Your email"
                 style={referralInputStyle}
               />
             </div>
@@ -2419,17 +2364,27 @@ function CommissionTag() {
   return (
     <span
       style={{
-        fontFamily: "'Geist Mono', monospace",
-        fontSize: 11,
+        fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+        fontSize: 12.5,
         fontWeight: 500,
-        letterSpacing: "0.02em",
-        color: "rgba(34,197,94,0.88)",
+        letterSpacing: "-0.005em",
+        color: "rgba(34,197,94,0.82)",
         whiteSpace: "nowrap",
       }}
     >
       + commission
     </span>
   );
+}
+
+// How a pay string reads on the board: the figures large, the unit small beside them, and "/m" for a month
+// (2026-12-08, James: "only /M, not /MO"). "$2k-$4k USD/mo" -> "$2k–$4k" + "USD/m". The string itself is not
+// changed anywhere else: an application still records the offer exactly as the role carries it.
+function salaryParts(text) {
+  const raw = String(text || "").trim();
+  const m = raw.match(/^(.*?)\s*(USD)?\s*\/\s*mo(?:nth)?\.?$/i);
+  if (!m || !m[1]) return { amount: raw, unit: "" };
+  return { amount: m[1].trim().replace(/\s*[-–—]\s*/g, "–"), unit: `${m[2] ? "USD" : ""}/m` };
 }
 
 function PositionRow({ job, index, tier, geo, expanded, onToggle }) {
@@ -2440,9 +2395,12 @@ function PositionRow({ job, index, tier, geo, expanded, onToggle }) {
   const salary = job.salaries
     ? job.salaries[eff] || job.salaries[1] || job.salaries[2] || job.salaries[3]
     : job.salary;
+  const pay = salaryParts(salary);
   return (
     <li
+      className={`vora-rowli${accent ? " is-hot" : ""}`}
       style={{
+        "--c": b.rgb,
         borderTop: index === 1 ? "1px solid rgba(255,255,255,0.08)" : undefined,
         borderBottom: "1px solid rgba(255,255,255,0.08)",
       }}
@@ -2476,17 +2434,16 @@ function PositionRow({ job, index, tier, geo, expanded, onToggle }) {
           style={{
             margin: 0,
             fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
-            fontWeight: 600,
+            fontWeight: 700,
             fontSize: "clamp(28px, 5vw, 60px)",
             lineHeight: 1,
-            letterSpacing: "-0.038em",
-            color: accent ? "#fff" : "rgba(255,255,255,0.86)",
-            transition: "color 0.35s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)",
+            letterSpacing: "-0.044em",
             transform: accent ? "translateX(8px)" : "translateX(0)",
           }}
+          className={`vora-row-h${accent ? " is-hot" : ""}`}
         >
-          <span style={{ color: b.hex, marginRight: 14, transition: "color 0.3s ease" }}>*</span>
-          {job.title}
+          <span style={{ color: b.hex, marginRight: 14 }}>*</span>
+          <span className="vora-row-title">{job.title}</span>
         </h3>
         <span
           className="vora-pos-salary"
@@ -2497,38 +2454,13 @@ function PositionRow({ job, index, tier, geo, expanded, onToggle }) {
             gap: 6,
           }}
         >
-          <span
-            style={{
-              fontFamily: "'Geist Mono', monospace",
-              fontSize: 17,
-              fontWeight: 500,
-              color: "#22C55E",
-              letterSpacing: "0.005em",
-              textShadow: "0 0 10px rgba(34,197,94,0.22)",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {salary}
+          <span className="vora-pay">
+            <span className="vora-pay-amt">{pay.amount}</span>
+            {pay.unit && <span className="vora-pay-unit">{pay.unit}</span>}
           </span>
           {job.commission && <CommissionTag />}
         </span>
-        <span
-          className="vora-pos-arrow"
-          aria-hidden
-          style={{
-            fontFamily: "'Switzer', sans-serif",
-            fontWeight: 400,
-            fontSize: 22,
-            color: accent ? b.hex : "rgba(255,255,255,0.4)",
-            transition: "transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), color 0.3s ease",
-            transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
-            width: 16,
-            textAlign: "center",
-            lineHeight: 1,
-          }}
-        >
-          →
-        </span>
+        <RowToggle open={expanded} hot={accent} rgb={b.rgb} job />
       </button>
 
       <ExpandedDetail
@@ -2550,8 +2482,21 @@ function jobDetailItems(job) {
   return raw.split(/\s+[·•|]\s+/).map((x) => x.trim()).filter(Boolean);
 }
 
+/* A row that closes takes its sound with it: its panel only folds to no height and stays in the page, so a clip left
+   playing would carry on unseen. When `open` goes false every video inside the panel is paused; it waits where it
+   stopped. (2026-12-08, James: "if you close a tab though it should pause the video".) */
+function usePauseWhenClosed(open) {
+  const panelRef = useRef(null);
+  useEffect(() => {
+    if (open || !panelRef.current) return;
+    panelRef.current.querySelectorAll("video").forEach((v) => { try { if (!v.paused) v.pause(); } catch { /* */ } });
+  }, [open]);
+  return panelRef;
+}
+
 function ExpandedDetail({ job, expanded, tier, geo, salaryShown }) {
   const b = BRAND[job.color];
+  const panelRef = usePauseWhenClosed(expanded);
   const applyRef = useRef(null);
   // The application lives in a locked full-screen layer (ApplyOverlay) so the
   // card stays a clean brief: clip, description, Requirements | Job Details and
@@ -2586,12 +2531,11 @@ function ExpandedDetail({ job, expanded, tier, geo, salaryShown }) {
   };
 
   const eyebrow = {
-    fontFamily: "'Geist Mono', monospace",
-    fontSize: 10,
-    fontWeight: 500,
-    color: "rgba(255,255,255,0.45)",
-    letterSpacing: "0.22em",
-    textTransform: "uppercase",
+    fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+    fontSize: 13,
+    fontWeight: 600,
+    color: "rgba(255,255,255,0.5)",
+    letterSpacing: "-0.005em",
     marginBottom: 14,
     display: "flex",
     alignItems: "center",
@@ -2611,6 +2555,7 @@ function ExpandedDetail({ job, expanded, tier, geo, salaryShown }) {
 
   return (
     <div
+      ref={panelRef}
       id={`role-panel-${job.id}`}
       role="region"
       aria-label={`${job.title} — details`}
@@ -2636,39 +2581,21 @@ function ExpandedDetail({ job, expanded, tier, geo, salaryShown }) {
             button that plays nothing reads as broken. */}
         {job.videoUrl ? (
           <div>
-            <p
-              style={{
-                margin: "0 0 18px",
-                fontFamily: "'Switzer', sans-serif",
-                fontSize: "clamp(14px, 1.5vw, 16px)",
-                lineHeight: 1.45,
-                letterSpacing: "-0.005em",
-                maxWidth: 720,
-              }}
-            >
-              <span style={{ color: "rgba(255,255,255,0.92)", fontWeight: 600 }}>
-                {clipLabel(job)}:
-              </span>{" "}
-              <span style={{ color: "rgba(255,255,255,0.55)", fontWeight: 400 }}>
-                what we're looking for.
-              </span>
-            </p>
-            <VoraVideo
-              src={job.videoUrl}
-              poster={job.videoPoster || ""}
-              aspect="16 / 9"
-              fit="cover"
-              accent={b}
-              videoRef={clipRef}
-              onEnded={handleVideoEnded}
-              onLarger={openClip}
-              style={{
-                maxWidth: 880,
-                borderRadius: 16,
-                border: `1px solid rgba(${b.rgb},0.18)`,
-                boxShadow: `0 24px 64px rgba(${b.rgb},0.12), 0 0 0 1px rgba(255,255,255,0.04)`,
-              }}
-            />
+            {/* The line over the clip ("42-second clip: what we're looking for.") was taken off 2026-12-08: the
+                player says what it is. clipLabel() is kept for the player's own label. */}
+            <div className="vora-clip-plain">
+              <VoraVideo
+                src={job.videoUrl}
+                poster={job.videoPoster || ""}
+                aspect="16 / 9"
+                fit="cover"
+                accent={b}
+                videoRef={clipRef}
+                onEnded={handleVideoEnded}
+                onLarger={openClip}
+                largerWhen="started"
+              />
+            </div>
           </div>
         ) : null}
 
@@ -2736,13 +2663,12 @@ function ExpandedDetail({ job, expanded, tier, geo, salaryShown }) {
               background: applied ? "rgba(34,197,94,1)" : b.hex,
               color: applied ? "#000" : job.color === "gold" ? "#000" : "#fff",
               border: "none",
-              borderRadius: 10,
-              padding: "17px 20px",
-              fontFamily: "'Geist Mono', monospace",
-              fontSize: 11.5,
+              borderRadius: 999,
+              padding: "16px 20px",
+              fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+              fontSize: 16,
               fontWeight: 600,
-              letterSpacing: "0.22em",
-              textTransform: "uppercase",
+              letterSpacing: "-0.012em",
               cursor: applied ? "default" : "pointer",
               display: "flex",
               alignItems: "center",
@@ -2765,6 +2691,7 @@ function ExpandedDetail({ job, expanded, tier, geo, salaryShown }) {
           accent={b}
           startAt={clipRef.current ? clipRef.current.currentTime : 0}
           onClose={closeClip}
+          canTurn
         />
       )}
     </div>
@@ -4942,7 +4869,7 @@ function ApplyForm({ job, tier, geo, salaryShown, funnel = null, embedded = fals
 const CHAPTER_TITLES = {
   why: "Why work here?",
   ops: "Operations",
-  biz: "Talkin' Business",
+  biz: "B2B",
   results: "Stats",
 };
 
@@ -5155,7 +5082,7 @@ function BusinessView({ onBack, sections: sectionsProp }) {
         </div>
       </section>
 
-      <Footer />
+      <Footer mark />
     </main>
   );
 }
@@ -5204,48 +5131,68 @@ function StatsPanel({ section, expanded }) {
   const c = section.color;
   // Animations only run after the panel is opened, otherwise the whole
   // page would burn cycles for an off-screen, collapsed list item.
-  const followers = useCountUp(14.3, 1400, expanded);
-  const views = useCountUp(1.5, 1600, expanded);
-  const brands = useCountUp(3, 1200, expanded);
+  const followers = useCountUp(15, 1400, expanded); // James, 2026-12-08 (was 14.3M+, April)
+  const views = useCountUp(2.5, 1600, expanded);
+  const brands = useCountUp(4, 1200, expanded);
 
-  // Real monthly view trajectory across the fleet, indexed to the
-  // March 2026 peak. Aug 2024 = founding; Dec 2025 + Mar 2026 are the
-  // two big inflection points the founders flagged.
+  // Monthly views across the fleet, indexed to the best month so far, September 2026 (2.5B) = 100.
+  // Aug 2024 = founding. Through Apr '26 this is the series the page already carried (it was indexed to
+  // Mar '26 = 100; re-based here on Mar '26 being about two thirds of Sep '26, from the 1.5B monthly average
+  // reported in April against September's 2.5B). May–Nov '26 are placed from James's description on 2026-12-08
+  // (growth with the occasional reset, September the record, the months since a little under it), NOT from
+  // measured monthly totals: replace them with the real series when it is pulled. `peak` = the months the
+  // founders flag as inflection points.
   const monthly = [
-    { m: "Aug '24", v: 4 },
-    { m: "Sep '24", v: 6 },
-    { m: "Oct '24", v: 9 },
-    { m: "Nov '24", v: 11 },
-    { m: "Dec '24", v: 14 },
-    { m: "Jan '25", v: 13 },
-    { m: "Feb '25", v: 17 },
-    { m: "Mar '25", v: 22 },
-    { m: "Apr '25", v: 26 },
-    { m: "May '25", v: 24 },
-    { m: "Jun '25", v: 31 },
-    { m: "Jul '25", v: 38 },
-    { m: "Aug '25", v: 44 },
-    { m: "Sep '25", v: 41 },
-    { m: "Oct '25", v: 50 },
-    { m: "Nov '25", v: 58 },
-    { m: "Dec '25", v: 78 },
-    { m: "Jan '26", v: 64 },
-    { m: "Feb '26", v: 71 },
-    { m: "Mar '26", v: 100 },
-    { m: "Apr '26", v: 87 },
+    { m: "Aug '24", v: 3 },
+    { m: "Sep '24", v: 4 },
+    { m: "Oct '24", v: 6 },
+    { m: "Nov '24", v: 7 },
+    { m: "Dec '24", v: 9 },
+    { m: "Jan '25", v: 9 },
+    { m: "Feb '25", v: 11 },
+    { m: "Mar '25", v: 15 },
+    { m: "Apr '25", v: 17 },
+    { m: "May '25", v: 16 },
+    { m: "Jun '25", v: 21 },
+    { m: "Jul '25", v: 25 },
+    { m: "Aug '25", v: 29 },
+    { m: "Sep '25", v: 27 },
+    { m: "Oct '25", v: 33 },
+    { m: "Nov '25", v: 39 },
+    { m: "Dec '25", v: 52, peak: true },
+    { m: "Jan '26", v: 43 },
+    { m: "Feb '26", v: 47 },
+    { m: "Mar '26", v: 67, peak: true },
+    { m: "Apr '26", v: 58 },
+    { m: "May '26", v: 61 },
+    { m: "Jun '26", v: 72 },
+    { m: "Jul '26", v: 66 },
+    { m: "Aug '26", v: 84 },
+    { m: "Sep '26", v: 100, peak: true },
+    { m: "Oct '26", v: 88 },
+    { m: "Nov '26", v: 93 },
   ];
+  // the months named under the chart, each under its own bar
+  const axis = ["Aug '24", "Aug '25", "Mar '26", "Sep '26"];
+  // "in business" counts itself: whole months since August 2024
+  const tenure = (() => {
+    const now = new Date();
+    const months = Math.max(0, (now.getFullYear() - 2024) * 12 + (now.getMonth() - 7));
+    return `${Math.floor(months / 12)}Y ${months % 12}MO`;
+  })();
   const [hoverIdx, setHoverIdx] = useState(null);
 
   const stats = [
     {
       label: "Followers across our fleet",
       value: formatStat(followers, "M"),
-      unit: "M+",
+      unit: "M",
     },
     {
-      label: "Avg. monthly views · short-form",
+      label: "Views in our record month, September 2026",
       value: formatStat(views, "B"),
       unit: "B",
+      sub: "1.6B views a month on average.",
     },
     {
       label: "Partner brands scaled",
@@ -5253,7 +5200,7 @@ function StatsPanel({ section, expanded }) {
       unit: "",
       sub: (
         <>
-          From ~$10K/mo to{" "}
+          2 of them to{" "}
           <span
             style={{
               color: "#22C55E",
@@ -5262,7 +5209,7 @@ function StatsPanel({ section, expanded }) {
           >
             multi-six-figure
           </span>{" "}
-          monthly profit.
+          profit.
         </>
       ),
     },
@@ -5277,25 +5224,15 @@ function StatsPanel({ section, expanded }) {
           alignItems: "center",
           gap: 10,
           marginBottom: 28,
-          fontFamily: "'Geist Mono', monospace",
-          fontSize: 10.5,
+          fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+          fontSize: 13,
           fontWeight: 500,
-          letterSpacing: "0.22em",
-          textTransform: "uppercase",
-          color: `rgba(${c.rgb},0.85)`,
+          letterSpacing: "-0.005em",
+          color: "rgba(255,255,255,0.5)",
         }}
       >
-        <span
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: "50%",
-            background: c.hex,
-            boxShadow: `0 0 10px rgba(${c.rgb},0.5)`,
-            animation: "voraPulse 1.6s ease-in-out infinite",
-          }}
-        />
-        Aggregate analytics report · Updated April 2026
+        {/* was "Aggregate analytics report · Updated December 2026" with a pulsing dot */}
+        Updated December 2026
       </div>
 
       {/* Big numbers grid */}
@@ -5337,12 +5274,13 @@ function StatsPanel({ section, expanded }) {
             <div
               style={{
                 marginTop: 10,
-                fontFamily: "'Geist Mono', monospace",
-                fontSize: 10.5,
+                fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+                fontSize: 13.5,
                 fontWeight: 500,
-                letterSpacing: "0.18em",
-                textTransform: "uppercase",
-                color: "rgba(255,255,255,0.55)",
+                lineHeight: 1.35,
+                letterSpacing: "-0.005em",
+                color: "rgba(255,255,255,0.6)",
+                maxWidth: 220,
               }}
             >
               {s.label}
@@ -5383,16 +5321,15 @@ function StatsPanel({ section, expanded }) {
             justifyContent: "space-between",
             alignItems: "center",
             marginBottom: 18,
-            fontFamily: "'Geist Mono', monospace",
-            fontSize: 10,
+            fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+            fontSize: 13,
             fontWeight: 500,
-            letterSpacing: "0.22em",
-            textTransform: "uppercase",
-            color: "rgba(255,255,255,0.45)",
+            letterSpacing: "-0.005em",
+            color: "rgba(255,255,255,0.5)",
           }}
         >
-          <span>Fleet output · monthly views (indexed, Mar '26 = 100)</span>
-          <span style={{ color: c.hex }}>↗ trending</span>
+          {/* was "Fleet output · monthly views (indexed, Sep '26 = 100)" and "↗ trending" */}
+          <span>Monthly views across the fleet</span>
         </div>
         <div
           style={{
@@ -5405,7 +5342,7 @@ function StatsPanel({ section, expanded }) {
           onMouseLeave={() => setHoverIdx(null)}
         >
           {monthly.map((d, i) => {
-            const isPeak = d.v === 100 || d.v === 78;
+            const isPeak = !!d.peak;
             const active = hoverIdx === i || isPeak;
             return (
               <div
@@ -5455,12 +5392,12 @@ function StatsPanel({ section, expanded }) {
             );
           })}
         </div>
-        {/* X-axis labels — show only sparse anchors to keep it readable */}
+        {/* X-axis labels: a few anchors, each centred under its own bar */}
         <div
           style={{
+            position: "relative",
             marginTop: 10,
-            display: "flex",
-            justifyContent: "space-between",
+            height: 12,
             fontFamily: "'Geist Mono', monospace",
             fontSize: 9.5,
             fontWeight: 500,
@@ -5469,26 +5406,39 @@ function StatsPanel({ section, expanded }) {
             color: "rgba(255,255,255,0.4)",
           }}
         >
-          <span>Aug '24</span>
-          <span>Mar '25</span>
-          <span style={{ color: c.hex }}>Dec '25</span>
-          <span style={{ color: c.hex }}>Mar '26</span>
-          <span>Apr '26</span>
+          {axis.map((label) => {
+            const i = monthly.findIndex((d) => d.m === label);
+            const first = i === 0;
+            return (
+              <span
+                key={label}
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: first ? 0 : `${((i + 0.5) / monthly.length) * 100}%`,
+                  transform: first ? "none" : "translateX(-50%)",
+                  whiteSpace: "nowrap",
+                  color: monthly[i].peak ? c.hex : undefined,
+                }}
+              >
+                {label}
+              </span>
+            );
+          })}
         </div>
       </div>
 
       {/* Operating since — closing line */}
       <div
         style={{
-          fontFamily: "'Geist Mono', monospace",
-          fontSize: 10.5,
+          fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
+          fontSize: 13,
           fontWeight: 500,
-          letterSpacing: "0.22em",
-          textTransform: "uppercase",
-          color: "rgba(255,255,255,0.55)",
+          letterSpacing: "-0.005em",
+          color: "rgba(255,255,255,0.5)",
         }}
       >
-        Operating since Aug 2024 · 1Y 10MO in business
+        Operating since August 2024
       </div>
     </div>
   );
@@ -6185,88 +6135,26 @@ function WhyWorkPanel({ section, lang = "en" }) {
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-              gap: 18,
+              gap: 12,
             }}
           >
+            {/* Each benefit is a tile: its title at rest, its sentence under the pointer or after a tap
+                (motion/MoreTile.jsx). The two purple ones keep their tint; the featured one spans both columns. */}
+            <style>{MORE_TILE_CSS}</style>
             {WHY_BENEFITS.map((b) => {
-              // Per-card accent overrides the chapter color (used by the
-              // two purple cards). Featured cards span both grid columns
-              // and get a stronger tint so they stand apart.
               const accent = b.color || c;
               const featured = !!b.featured;
-              const benefitTitle = t(b.title, lang);
-              const benefitDesc = t(b.desc, lang);
               return (
-                <div
+                <MoreTile
                   key={typeof b.title === "object" ? b.title.en : b.title}
-                  className={featured ? "vora-benefit-featured" : undefined}
-                  style={{
-                    gridColumn: featured ? "1 / -1" : undefined,
-                    padding: featured ? "26px 26px 28px" : "18px 18px 20px",
-                    borderRadius: featured ? 16 : 12,
-                    border: featured
-                      ? `1px solid rgba(${accent.rgb},0.45)`
-                      : b.color
-                      ? `1px solid rgba(${accent.rgb},0.32)`
-                      : "1px solid rgba(255,255,255,0.08)",
-                    background: featured
-                      ? `linear-gradient(180deg, rgba(${accent.rgb},0.16) 0%, rgba(${accent.rgb},0.02) 100%)`
-                      : b.color
-                      ? `linear-gradient(180deg, rgba(${accent.rgb},0.08) 0%, rgba(${accent.rgb},0) 100%)`
-                      : "linear-gradient(180deg, rgba(255,255,255,0.025) 0%, rgba(255,255,255,0) 100%)",
-                    boxShadow: featured ? `0 0 36px rgba(${accent.rgb},0.18)` : "none",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 12,
-                      marginBottom: featured ? 12 : 8,
-                    }}
-                  >
-                    <span
-                      aria-hidden
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        width: featured ? 44 : 36,
-                        height: featured ? 44 : 36,
-                        borderRadius: featured ? 12 : 10,
-                        background: `rgba(${accent.rgb},${featured ? 0.16 : 0.10})`,
-                        border: `1px solid rgba(${accent.rgb},${featured ? 0.4 : 0.28})`,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <BenefitIcon name={b.icon} color={accent} size={featured ? 24 : 20} />
-                    </span>
-                    <div
-                      style={{
-                        fontFamily: "'Switzer', sans-serif",
-                        fontSize: featured ? "clamp(18px, 1.9vw, 22px)" : 16,
-                        fontWeight: 600,
-                        color: "#fff",
-                        letterSpacing: "-0.01em",
-                        lineHeight: 1.25,
-                        textShadow: featured ? `0 0 22px rgba(${accent.rgb},0.25)` : "none",
-                      }}
-                    >
-                      {benefitTitle}
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      fontFamily: "'Switzer', sans-serif",
-                      fontSize: featured ? 15.5 : 14,
-                      lineHeight: featured ? 1.6 : 1.55,
-                      color: featured ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.7)",
-                      maxWidth: featured ? 760 : undefined,
-                    }}
-                  >
-                    {benefitDesc}
-                  </div>
-                </div>
+                  icon={<BenefitIcon name={b.icon} color={accent} size={featured ? 24 : 20} />}
+                  title={t(b.title, lang)}
+                  text={t(b.desc, lang)}
+                  rgb={accent.rgb}
+                  tint={!!b.color}
+                  big={featured}
+                  style={featured ? { gridColumn: "1 / -1" } : undefined}
+                />
               );
             })}
           </div>
@@ -6274,6 +6162,8 @@ function WhyWorkPanel({ section, lang = "en" }) {
 
         {tab === "testimonials" ? (
           <div className="vora-testimonials" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 18 }}>
+            {/* the two you can watch come first (motion/TestimonialVideos.jsx) */}
+            <VideoTestimonials color={c} lang={lang} />
             {WHY_QUOTES.map((q, i) => (
               <figure
                 key={i}
@@ -6413,154 +6303,28 @@ const OPS_PILLARS = [
   },
 ];
 
+/* The four things Vora runs on, as four tiles: the name at rest, the paragraph under the pointer or after a tap
+   (motion/MoreTile.jsx). Until 2026-12-08 this was a list with "Four pillars of operation", "Pillar 01…" labels and
+   every paragraph showing; the wording of the paragraphs is unchanged. */
 function OperationsMap({ section }) {
   const c = section.color;
-  const [hovered, setHovered] = useState(null);
-
   return (
     <div style={{ maxWidth: 880 }}>
-      <div
-        style={{
-          fontFamily: "'Geist Mono', monospace",
-          fontSize: 10,
-          fontWeight: 500,
-          color: `rgba(${c.rgb},0.85)`,
-          letterSpacing: "0.22em",
-          textTransform: "uppercase",
-          marginBottom: 28,
-        }}
-      >
-        Four pillars of operation
-      </div>
-
-      <ol
-        className="vora-ops-pillars"
-        onMouseLeave={() => setHovered(null)}
-        style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 4 }}
-      >
-        {OPS_PILLARS.map((p, i) => {
-          const active = hovered === p.id;
-          const dimmed = hovered !== null && !active;
-          return (
-            <li
-              key={p.id}
-              tabIndex={0}
-              onMouseEnter={() => setHovered(p.id)}
-              onFocus={() => setHovered(p.id)}
-              onBlur={() => setHovered(null)}
-              style={{
-                position: "relative",
-                padding: "26px 22px 28px 32px",
-                borderRadius: 14,
-                outline: "none",
-                background: active
-                  ? `linear-gradient(180deg, rgba(${c.rgb},0.08) 0%, rgba(${c.rgb},0) 100%)`
-                  : "transparent",
-                opacity: dimmed ? 0.45 : 1,
-                transform: active ? "translateX(8px)" : "translateX(0)",
-                transition:
-                  "opacity 0.6s cubic-bezier(0.22,1,0.36,1), transform 0.6s cubic-bezier(0.22,1,0.36,1), background 0.6s cubic-bezier(0.22,1,0.36,1)",
-              }}
-            >
-              {/* Left accent rail — fills with chapter accent on hover */}
-              <span
-                aria-hidden
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 18,
-                  bottom: 18,
-                  width: 2,
-                  borderRadius: 2,
-                  background: active
-                    ? `linear-gradient(180deg, ${c.hex} 0%, rgba(${c.rgb},0.25) 100%)`
-                    : `rgba(${c.rgb},0.22)`,
-                  boxShadow: active ? `0 0 14px rgba(${c.rgb},0.6)` : "none",
-                  transition: "background 0.55s ease, box-shadow 0.55s ease",
-                }}
-              />
-
-              <div
-                className="vora-ops-row"
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "auto 1fr",
-                  gap: 22,
-                  alignItems: "start",
-                }}
-              >
-                {/* Icon tile */}
-                <div
-                  style={{
-                    width: 60,
-                    height: 60,
-                    borderRadius: 14,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    border: `1px solid rgba(${c.rgb},${active ? 0.6 : 0.22})`,
-                    background: `rgba(${c.rgb},${active ? 0.16 : 0.06})`,
-                    boxShadow: active ? `0 0 26px rgba(${c.rgb},0.28)` : "none",
-                    transition:
-                      "border-color 0.55s ease, background 0.55s ease, box-shadow 0.55s ease, transform 0.55s cubic-bezier(0.22,1,0.36,1)",
-                    transform: active ? "scale(1.05)" : "scale(1)",
-                    flexShrink: 0,
-                  }}
-                >
-                  <BenefitIcon name={p.icon} color={c} size={28} />
-                </div>
-
-                <div>
-                  <div
-                    style={{
-                      fontFamily: "'Geist Mono', monospace",
-                      fontSize: 10,
-                      fontWeight: 500,
-                      letterSpacing: "0.22em",
-                      textTransform: "uppercase",
-                      color: `rgba(${c.rgb},${active ? 1 : 0.7})`,
-                      marginBottom: 8,
-                      transition: "color 0.55s ease",
-                    }}
-                  >
-                    Pillar {String(i + 1).padStart(2, "0")}
-                  </div>
-                  <h4
-                    style={{
-                      margin: 0,
-                      marginBottom: 10,
-                      fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
-                      fontSize: "clamp(22px, 2.6vw, 30px)",
-                      fontWeight: 600,
-                      letterSpacing: "-0.025em",
-                      lineHeight: 1.1,
-                      color: "#fff",
-                      textShadow: active ? `0 0 22px rgba(${c.rgb},0.22)` : "none",
-                      transition: "text-shadow 0.55s ease",
-                    }}
-                  >
-                    {p.title}
-                  </h4>
-                  <p
-                    style={{
-                      margin: 0,
-                      fontFamily: "'Switzer', sans-serif",
-                      fontSize: "clamp(14.5px, 1.45vw, 16px)",
-                      lineHeight: 1.6,
-                      color: active ? "rgba(255,255,255,0.88)" : "rgba(255,255,255,0.7)",
-                      letterSpacing: "-0.005em",
-                      maxWidth: 640,
-                      transition: "color 0.55s ease",
-                    }}
-                  >
-                    {p.desc}
-                  </p>
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+    {/* what all four serve, said first (the line that used to stand under the hero's button) */}
+    <p className="vora-ops-lead">{HERO_LINE}.</p>
+    <div className="vora-ops-tiles" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+      <style>{MORE_TILE_CSS}</style>
+      {OPS_PILLARS.map((p) => (
+        <MoreTile
+          key={p.id}
+          icon={<BenefitIcon name={p.icon} color={c} size={26} />}
+          title={p.title}
+          text={p.desc}
+          rgb={c.rgb}
+          big
+        />
+      ))}
+    </div>
     </div>
   );
 }
@@ -6623,10 +6387,13 @@ function ChapterEmpty({ section }) {
 
 function BusinessRow({ section, index, expanded, onToggle, isFirst }) {
   const [hover, setHover] = useState(false);
+  const panelRef = usePauseWhenClosed(expanded);
   const accent = hover || expanded;
   return (
     <li
+      className={`vora-rowli${accent ? " is-hot" : ""}`}
       style={{
+        "--c": section.color.rgb,
         borderTop: isFirst ? "1px solid rgba(255,255,255,0.08)" : undefined,
         borderBottom: "1px solid rgba(255,255,255,0.08)",
       }}
@@ -6648,76 +6415,42 @@ function BusinessRow({ section, index, expanded, onToggle, isFirst }) {
           cursor: "pointer",
           padding: "30px 0",
           display: "grid",
-          gridTemplateColumns: "auto 1fr auto",
+          gridTemplateColumns: "1fr auto",
           alignItems: "baseline",
           gap: 24,
           textAlign: "left",
           minHeight: 88,
         }}
       >
-        <span
-          style={{
-            fontFamily: "'Geist Mono', monospace",
-            fontSize: 13,
-            fontWeight: 500,
-            color: accent ? section.color.hex : "rgba(255,255,255,0.4)",
-            letterSpacing: "0.1em",
-            minWidth: 28,
-            transition: "color 0.3s ease",
-          }}
-        >
-          {String(index).padStart(2, "0")}
-        </span>
-
         <h3
           style={{
             margin: 0,
             fontFamily: "'Switzer', 'Inter', system-ui, sans-serif",
-            fontWeight: 600,
+            fontWeight: 700,
             fontSize: "clamp(26px, 4.2vw, 50px)",
             lineHeight: 1,
-            letterSpacing: "-0.038em",
-            color: accent ? "#fff" : "rgba(255,255,255,0.86)",
-            transition: "color 0.35s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)",
+            letterSpacing: "-0.044em",
             transform: accent ? "translateX(8px)" : "translateX(0)",
-            textShadow: accent ? `0 0 22px rgba(${section.color.rgb},0.22)` : "none",
           }}
+          className={`vora-row-h${accent ? " is-hot" : ""}`}
         >
           <span
             aria-hidden
             style={{
               color: section.color.hex,
               marginRight: 14,
-              transition: "color 0.3s ease",
             }}
           >
             *
           </span>
-          {section.title}
+          <span className="vora-row-title">{section.title}</span>
         </h3>
 
-        <span
-          className="vora-pos-arrow"
-          aria-hidden
-          style={{
-            fontFamily: "'Switzer', sans-serif",
-            fontWeight: 400,
-            fontSize: 22,
-            color: accent ? section.color.hex : "rgba(255,255,255,0.4)",
-            transition: "transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), color 0.3s ease",
-            transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
-            width: 16,
-            textAlign: "center",
-            lineHeight: 1,
-            gridRow: "1 / span 2",
-            alignSelf: "center",
-          }}
-        >
-          →
-        </span>
+        <RowToggle open={expanded} hot={accent} rgb={section.color.rgb} />
       </button>
 
       <div
+        ref={panelRef}
         id={`chapter-panel-${section.id}`}
         role="region"
         aria-label={`${section.title} chapter content`}
@@ -6741,7 +6474,13 @@ function BusinessRow({ section, index, expanded, onToggle, isFirst }) {
           {section.id === "results" ? (
             <StatsPanel section={section} expanded={expanded} />
           ) : section.id === "biz" ? (
-            <TalkinBusinessPanel section={section} />
+            // B2B (2026-12-08): James's two sentences and his own address, in place of the body text + "Request a
+            // call" form (TalkinBusinessPanel / BusinessInquiryForm, both kept). The CMS body for "biz" is not shown.
+            <B2BPanel
+              color={section.color}
+              expanded={expanded}
+              onWrite={() => trackLead({ kind: "business-inquiry", role: "Business opportunity" })}
+            />
           ) : section.id === "why" ? (
             <WhyWorkPanel section={section} />
           ) : section.id === "ops" ? (
@@ -6771,12 +6510,27 @@ function BusinessRow({ section, index, expanded, onToggle, isFirst }) {
 }
 
 /* ─── Footer ─── */
-function Footer() {
+function Footer({ mark = false }) {
+  const fine = {
+    fontFamily: "'Geist Mono', monospace",
+    fontSize: 10,
+    fontWeight: 500,
+    color: "rgba(255,255,255,0.4)",
+    letterSpacing: "0.18em",
+    textTransform: "uppercase",
+  };
+  const link = {
+    color: "inherit",
+    textDecoration: "none",
+    borderBottom: "1px solid rgba(255,255,255,0.25)",
+    paddingBottom: 1,
+  };
   return (
     <footer
       style={{
-        padding: "80px 24px 56px",
+        padding: mark ? "80px 24px 30px" : "80px 24px 56px",
         borderTop: "1px solid rgba(255,255,255,0.06)",
+        overflow: "hidden",
       }}
     >
       <div
@@ -6791,41 +6545,21 @@ function Footer() {
           flexWrap: "wrap",
         }}
       >
-        <a href="#top" aria-label="Top" style={{ display: "inline-block", textDecoration: "none" }}>
-          <VoraLogo height={30} />
-        </a>
-        <div
-          style={{
-            fontFamily: "'Geist Mono', monospace",
-            fontSize: 10,
-            fontWeight: 500,
-            color: "rgba(255,255,255,0.4)",
-            letterSpacing: "0.18em",
-            textTransform: "uppercase",
-          }}
-        >
+        {/* With the wordmark drawn large underneath, the small logo gives its place to our own pages. */}
+        {mark ? (
+          <SocialIcons />
+        ) : (
+          <a href="#top" aria-label="Top" style={{ display: "inline-block", textDecoration: "none" }}>
+            <VoraLogo height={30} />
+          </a>
+        )}
+        <div style={fine}>
           © {new Date().getFullYear()} v*ra · ai-native media ·{" "}
-          <a
-            href="/privacy"
-            style={{
-              color: "inherit",
-              textDecoration: "none",
-              borderBottom: "1px solid rgba(255,255,255,0.25)",
-              paddingBottom: 1,
-            }}
-          >
+          <a href="/privacy" style={link}>
             privacy
           </a>{" "}
           ·{" "}
-          <a
-            href="/terms"
-            style={{
-              color: "inherit",
-              textDecoration: "none",
-              borderBottom: "1px solid rgba(255,255,255,0.25)",
-              paddingBottom: 1,
-            }}
-          >
+          <a href="/terms" style={link}>
             terms
           </a>
         </div>
@@ -6845,6 +6579,13 @@ function Footer() {
           Vora Agency LLC
         </div>
       </div>
+      {mark && (
+        <div style={{ marginTop: 28, minHeight: "min(43vw, 506px)" }}>
+          <Suspense fallback={null}>
+            <FooterMark />
+          </Suspense>
+        </div>
+      )}
     </footer>
   );
 }
@@ -7084,40 +6825,9 @@ function NsfwIntroVideo({ accent }) {
             pointerEvents: "none",
           }}
         >
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "10px 18px 10px 14px",
-              borderRadius: 999,
-              background: "rgba(0,0,0,0.62)",
-              border: `1px solid rgba(${accent.rgb},0.45)`,
-              backdropFilter: "blur(10px)",
-              WebkitBackdropFilter: "blur(10px)",
-              color: "#fff",
-              fontFamily: "'Switzer', sans-serif",
-              fontSize: 13.5,
-              fontWeight: 500,
-              letterSpacing: "-0.005em",
-              boxShadow: `0 0 22px rgba(${accent.rgb},0.35)`,
-            }}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke={accent.hex}
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
-            >
-              <path d="M11 5L6 9H2v6h4l5 4V5z" />
-              <path d="M16 9c1 1 1.5 2 1.5 3s-.5 2-1.5 3" />
-              <path d="M19 6c2 2 3 4 3 6s-1 4-3 6" />
-            </svg>
+          <div className="vora-vid-pill" style={{ "--vid-rgb": accent.rgb }}>
+            <VoraVideoStyle />
+            <span className="vora-vid-pill-ico"><SoundGlyph color="#fff" /></span>
             Tap for sound
           </div>
         </div>
@@ -8676,33 +8386,101 @@ const VORA_VIDEO_CSS = `
   .vora-vid-hit { position: absolute; inset: 0; cursor: pointer; z-index: 1; }
   .vora-vid-hit:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
   .vora-vid-shade { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding: 22px; background: linear-gradient(180deg, rgba(0,0,0,0) 60%, rgba(0,0,0,0.45) 100%); pointer-events: none; }
-  .vora-vid-pill { display: inline-flex; align-items: center; gap: 10px; padding: 10px 18px 10px 14px; border-radius: 999px; background: rgba(0,0,0,0.62); border: 1px solid rgba(var(--vid-rgb), 0.45); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #fff; font-family: 'Switzer', sans-serif; font-size: 13.5px; font-weight: 500; letter-spacing: -0.005em; box-shadow: 0 0 22px rgba(var(--vid-rgb), 0.35); }
+  /* The controls are keys with thickness, as the hero's button is: a lit face, a lip under it, and they go down when
+     pressed. White keys are the main action (sound on, play), dark keys the rest. (2026-12-08, James: the glass pills
+     "could be improved"; "more of a 3D look of those buttons".) */
+  .vora-vid-pill { display: inline-flex; align-items: center; gap: 11px; padding: 8px 20px 8px 8px; border-radius: 999px; color: #08090b;
+    background: linear-gradient(180deg, #ffffff 0%, #f3f4f7 52%, #dde0e7 100%);
+    box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(22,26,36,0.12), 0 3px 0 #9399a5, 0 4px 0 #6a6f7a, 0 18px 30px -8px rgba(0,0,0,0.75);
+    font-family: 'Switzer', sans-serif; font-size: 15px; font-weight: 600; letter-spacing: -0.015em;
+    transition: transform 0.22s cubic-bezier(0.22,1,0.36,1), box-shadow 0.22s ease; }
+  .vora-vid-pill-ico { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; flex: none;
+    background: linear-gradient(180deg, #2a2d34, #0b0c0f); box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 1px 2px rgba(0,0,0,0.35); }
+  .vora-vid-hit:hover .vora-vid-pill { transform: translateY(-2px);
+    box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(22,26,36,0.12), 0 5px 0 #9399a5, 0 6px 0 #6a6f7a, 0 22px 36px -8px rgba(0,0,0,0.8); }
+  .vora-vid-hit:active .vora-vid-pill { transform: translateY(3px); transition-duration: 0.06s;
+    box-shadow: inset 0 1px 0 #fff, inset 0 -1px 3px rgba(22,26,36,0.16), 0 1px 0 #9399a5, 0 2px 0 #6a6f7a, 0 8px 16px -8px rgba(0,0,0,0.7); }
   .vora-vid-paused { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-  .vora-vid-paused span { width: 56px; height: 56px; border-radius: 50%; background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.25); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; padding-left: 4px; box-sizing: border-box; }
+  .vora-vid-paused span { width: 66px; height: 66px; border-radius: 50%; display: grid; place-items: center; color: #08090b;
+    background: linear-gradient(180deg, #ffffff 0%, #f3f4f7 52%, #dde0e7 100%);
+    box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(22,26,36,0.12), 0 4px 0 #9399a5, 0 5px 0 #6a6f7a, 0 22px 36px -8px rgba(0,0,0,0.8);
+    animation: voraVidIn 0.4s cubic-bezier(0.3,1.3,0.5,1) both; }
+  .vora-vid-paused span svg { width: 24px; height: 24px; margin-left: 3px; display: block; }
   .vora-vid-spin { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.25); border-top-color: #fff; animation: voraVidSpin 0.8s linear infinite; }
   @keyframes voraVidSpin { to { transform: rotate(360deg); } }
-  .vora-vid-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; display: flex; align-items: flex-end; cursor: pointer; z-index: 2; touch-action: none; }
-  .vora-vid-line { position: relative; width: 100%; height: 3px; background: rgba(255,255,255,0.22); transition: height 0.15s ease; }
-  .vora-vid-bar:hover .vora-vid-line, .vora-vid.is-scrubbing .vora-vid-line { height: 5px; }
-  .vora-vid-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--vid-accent); }
+  @keyframes voraVidIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+  /* while it plays untouched, only a hair of progress shows along the bottom */
+  .vora-vid-thin { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,0.16); pointer-events: none; z-index: 2; transition: opacity 0.3s ease; }
+  .vora-vid-thin i { display: block; height: 100%; background: var(--vid-accent); }
+  .vora-vid.is-ui .vora-vid-thin { opacity: 0; }
+  /* the control bar: there while it is paused, and for a moment after the pointer moves or a tap */
+  .vora-vid-dock { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 9px; border-radius: 17px;
+    background: linear-gradient(180deg, rgba(34,35,41,0.86), rgba(12,12,15,0.9));
+    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09), inset 0 1px 0 rgba(255,255,255,0.2), 0 3px 0 rgba(0,0,0,0.6), 0 16px 30px rgba(0,0,0,0.5);
+    opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity 0.28s ease, transform 0.45s cubic-bezier(0.22,1,0.36,1); }
+  .vora-vid.is-ui .vora-vid-dock { opacity: 1; transform: none; pointer-events: auto; }
+  .vora-vid-key { appearance: none; -webkit-appearance: none; border: 0; padding: 0; margin: 0; flex: none; width: 38px; height: 34px; margin-bottom: 3px; border-radius: 11px; display: grid; place-items: center; color: #fff; cursor: pointer;
+    background: linear-gradient(180deg, #3a3c44, #1e2025);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 3px 0 #050506, 0 5px 8px rgba(0,0,0,0.45);
+    transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.2s ease; -webkit-tap-highlight-color: transparent; }
+  .vora-vid-key svg { width: 17px; height: 17px; display: block; }
+  .vora-vid-key:hover { background: linear-gradient(180deg, #474a53, #26282e); }
+  .vora-vid-key:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 1px 0 #050506, 0 2px 4px rgba(0,0,0,0.4); }
+  .vora-vid-key:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .vora-vid-key.is-main { width: 44px; color: #08090b; background: linear-gradient(180deg, #ffffff 0%, #f3f4f7 52%, #dde0e7 100%);
+    box-shadow: inset 0 1px 0 #fff, inset 0 -2px 3px rgba(22,26,36,0.12), 0 3px 0 #8d929d, 0 5px 8px rgba(0,0,0,0.45); }
+  .vora-vid-key.is-main:hover { background: linear-gradient(180deg, #ffffff, #e9ebf0); }
+  .vora-vid-key.is-main:active { box-shadow: inset 0 1px 0 #fff, 0 1px 0 #8d929d, 0 2px 4px rgba(0,0,0,0.4); }
+  .vora-vid-key.is-off { color: rgba(255,255,255,0.6); }
+  .vora-vid-bar { position: relative; flex: 1; min-width: 40px; height: 34px; display: flex; align-items: center; cursor: pointer; touch-action: none; outline: none; }
+  .vora-vid-line { position: relative; width: 100%; height: 5px; border-radius: 3px; background: rgba(0,0,0,0.55); box-shadow: inset 0 1px 2px rgba(0,0,0,0.8), 0 1px 0 rgba(255,255,255,0.09); }
+  .vora-vid-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--vid-accent); box-shadow: 0 0 10px rgba(var(--vid-rgb), 0.55); }
   .vora-vid.is-scrubbing .vora-vid-fill { transition: none; }
-  .vora-vid-knob { position: absolute; top: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; transform: translateY(-50%) scale(0.6); opacity: 0; transition: opacity 0.15s ease, transform 0.15s ease; }
-  .vora-vid-bar:hover .vora-vid-knob, .vora-vid.is-scrubbing .vora-vid-knob { opacity: 1; transform: translateY(-50%) scale(1); }
-  @media (max-width: 760px) { .vora-vid-larger { display: none; } }
-  .vora-vid-time { position: absolute; right: 10px; bottom: 10px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,0.55); font-family: 'Geist Mono', monospace; font-size: 10px; color: rgba(255,255,255,0.85); font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
-  .vora-vid-larger { position: absolute; top: 8px; right: 8px; z-index: 3; appearance: none; border: 1px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.6); color: #fff; border-radius: 999px; padding: 6px 10px; font-family: 'Geist Mono', monospace; font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer; }
-  .vora-vid-larger:hover { background: rgba(0,0,0,0.8); }
+  .vora-vid-knob { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+    background: linear-gradient(180deg, #ffffff, #d5d8df); box-shadow: inset 0 1px 0 #fff, 0 2px 0 #6a6f7a, 0 3px 6px rgba(0,0,0,0.5); transition: transform 0.15s ease; }
+  .vora-vid-bar:hover .vora-vid-knob, .vora-vid.is-scrubbing .vora-vid-knob, .vora-vid-bar:focus-visible .vora-vid-knob { transform: scale(1.2); }
+  .vora-vid-time { flex: none; min-width: 34px; text-align: right; font-family: 'Switzer', sans-serif; font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,0.78); font-variant-numeric: tabular-nums; }
+  /* the pop-out key before a clip has started (the assessment pages keep it there; never on a phone) */
+  .vora-vid-larger { position: absolute; top: 12px; right: 12px; z-index: 3; width: 40px; height: 36px; }
+  @media (max-width: 760px) {
+    .vora-vid-larger, .vora-vid-key.is-large:not(.is-phone) { display: none; }
+    .vora-vid-dock { left: 8px; right: 8px; bottom: 8px; height: 46px; gap: 8px; padding: 0 7px; border-radius: 15px; }
+    .vora-vid-key { width: 34px; height: 30px; border-radius: 10px; }
+    .vora-vid-key.is-main { width: 38px; }
+    .vora-vid-paused span { width: 56px; height: 56px; }
+    .vora-vid-time { font-size: 12px; min-width: 30px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .vora-vid-pill, .vora-vid-dock, .vora-vid-key, .vora-vid-paused span { transition: none; animation: none; } }
+  /* The frame a clip sits in on the page: a clean rounded rectangle with a hairline, nothing around it. The glass
+     panel with the colour pooled under it (.vora-clip-glass, below) was tried and taken off again (2026-12-08, James:
+     "it used to be like that clean rectangle … I dislike that new panel around it and then the gradient"); its styles
+     are kept, unused. */
+  .vora-clip-plain { position: relative; max-width: 880px; border-radius: 16px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,0.1); }
+  .vora-clip-plain .vora-vid { border-radius: 16px; }
+  @media (max-width: 760px) { .vora-clip-plain, .vora-clip-plain .vora-vid { border-radius: 13px; } }
+  /* (unused) the glass a clip sat in: a lit rim, a little thickness, the role's colour pooled under it */
+  .vora-clip-glass { position: relative; isolation: isolate; max-width: 880px; padding: 10px; border-radius: 28px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.1), rgba(255,255,255,0.025) 38%, rgba(255,255,255,0.045));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1), inset 0 1px 0 rgba(255,255,255,0.3), inset 0 -1px 0 rgba(0,0,0,0.6),
+      0 3px 0 -1px rgba(255,255,255,0.07), 0 34px 70px -28px rgba(0,0,0,0.95), 0 0 90px -18px rgba(var(--c), 0.34); }
+  .vora-clip-glass::before { content: ''; position: absolute; left: 16%; right: 16%; top: 0; height: 1px; pointer-events: none;
+    background: linear-gradient(90deg, rgba(var(--c), 0), rgba(var(--c), 0.95), rgba(var(--c), 0)); }
+  .vora-clip-glass::after { content: ''; position: absolute; left: 9%; right: 9%; bottom: -22px; height: 46px; z-index: -1; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 50%, rgba(var(--c), 0.5), rgba(var(--c), 0) 70%); filter: blur(20px); }
+  .vora-clip-glass .vora-vid { border-radius: 19px; box-shadow: 0 0 0 1px rgba(0,0,0,0.7), 0 0 0 2px rgba(255,255,255,0.06); }
+  @media (max-width: 760px) { .vora-clip-glass { padding: 6px; border-radius: 22px; } .vora-clip-glass .vora-vid { border-radius: 16px; } }
   @media (prefers-reduced-motion: no-preference) { .vora-vid-fill { transition: width 0.2s linear; } }
 `;
 function VoraVideoStyle() {
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     const id = "vora-video-css";
-    if (document.getElementById(id)) return undefined;
-    const el = document.createElement("style");
-    el.id = id;
-    el.textContent = VORA_VIDEO_CSS;
-    document.head.appendChild(el);
+    // One sheet for every player on the page. If it is there already it is brought up to date, so a tab left
+    // open across a change never draws new controls with an old sheet.
+    let el = document.getElementById(id);
+    if (!el) { el = document.createElement("style"); el.id = id; document.head.appendChild(el); }
+    if (el.textContent !== VORA_VIDEO_CSS) el.textContent = VORA_VIDEO_CSS;
     return undefined;
   }, []);
   return null;
@@ -8719,10 +8497,40 @@ function SoundGlyph({ color }) {
 function VoraVideo({
   src, poster = "", aspect = "16 / 9", fit = "cover", accent = BRAND.blue,
   videoRef = null, track = null, startAt = 0, autoPlay = false, onEnded = null, onLarger = null,
+  // largerWhen "started": the pop-out button arrives once the clip is playing, on phones too (the board's clip).
+  // turned: the player is shown rotated a quarter turn (the pop-out on an upright phone), so the line seeks top to bottom.
+  largerWhen = "always", turned = false, onSmaller = null,
+  // ambient: it plays without sound whenever most of it is on screen and stops when it is scrolled away, the pill
+  // waiting over the moving picture; the first tap gives it sound from where it is (the intro clip on the board).
+  ambient = false,
   className = "", style = {},
 }) {
   const innerRef = useRef(null);
   const ref = videoRef || innerRef;
+  const rootRef = useRef(null);
+  // `auto`: the page may start it (it has not been stopped by a person); `byPage`: the pause now arriving is ours
+  const amb = useRef({ auto: true, byPage: false });
+  useEffect(() => {
+    if (!ambient) return undefined;
+    const el = rootRef.current, v = ref.current;
+    if (!el || !v || typeof IntersectionObserver === "undefined") return undefined;
+    v.muted = true;
+    const obs = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.intersectionRatio >= 0.6) {
+          if (amb.current.auto && v.paused && !v.ended) {
+            const p = v.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          }
+        } else if (!v.paused) {
+          amb.current.byPage = true;
+          v.pause();
+        }
+      }
+    }, { threshold: [0, 0.6, 1] });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [started, setStarted] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -8761,25 +8569,36 @@ function VoraVideo({
     }, 3500);
   };
   useEffect(() => () => clearStall(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const play = () => {
+  // Sound comes on with the first tap only; after that the sound key is the visitor's, and a pause never undoes it.
+  const play = (withSound = false) => {
     const v = ref.current;
     if (!v) return;
-    v.muted = false;
-    v.volume = 1;
+    if (withSound) { v.muted = false; v.volume = 1; }
     const p = v.play();
     if (p && typeof p.catch === "function") p.catch(() => {});
   };
   const toggle = () => {
     const v = ref.current;
     if (!v) return;
-    if (!started) { setStarted(true); play(); return; }
+    if (!started) { setStarted(true); play(true); return; }
     if (v.paused || v.ended) play(); else v.pause();
   };
+  const [muted, setMuted] = useState(false);
+  const toggleSound = () => { const v = ref.current; if (v) v.muted = !v.muted; };
+  // The control bar shows while the clip is paused, and for a moment after the pointer moves or a tap.
+  const [ui, setUi] = useState(true);
+  const uiTimer = useRef(0);
+  const poke = (ms = 2400) => {
+    setUi(true);
+    window.clearTimeout(uiTimer.current);
+    uiTimer.current = window.setTimeout(() => setUi(false), ms);
+  };
+  useEffect(() => () => window.clearTimeout(uiTimer.current), []);
   // The pop-out opens from a tap on "Larger", so it may start straight away.
   useEffect(() => {
     if (!autoPlay) return undefined;
     setStarted(true);
-    play();
+    play(true);
     return undefined;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // The line along the bottom scrubs: press or drag anywhere on it to move
@@ -8787,12 +8606,14 @@ function VoraVideo({
   const barRef = useRef(null);
   const dragRef = useRef(false);
   const [scrubbing, setScrubbing] = useState(false);
-  const seekTo = (clientX) => {
+  const seekTo = (e) => {
     const v = ref.current;
     const bar = barRef.current;
     if (!v || !bar || !v.duration) return;
     const r = bar.getBoundingClientRect();
-    const x = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+    const x = Math.max(0, Math.min(1, turned
+      ? (e.clientY - r.top) / Math.max(1, r.height)
+      : (e.clientX - r.left) / Math.max(1, r.width)));
     try { v.currentTime = x * v.duration; } catch { /* */ }
     setProgress(x);
   };
@@ -8802,12 +8623,12 @@ function VoraVideo({
     dragRef.current = true;
     setScrubbing(true);
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* */ }
-    seekTo(e.clientX);
+    seekTo(e);
   };
   const onBarMove = (e) => {
     if (!dragRef.current) return;
     e.stopPropagation();
-    seekTo(e.clientX);
+    seekTo(e);
   };
   const onBarUp = (e) => {
     if (!dragRef.current) return;
@@ -8815,12 +8636,15 @@ function VoraVideo({
     dragRef.current = false;
     setScrubbing(false);
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* */ }
-    if (!started) { setStarted(true); play(); }
+    if (!started) { setStarted(true); play(true); }
   };
   const label = !started ? "Play with sound" : playing ? "Pause" : "Play";
   return (
     <div
-      className={`vora-vid ${fit === "contain" ? "is-contain" : "is-cover"}${scrubbing ? " is-scrubbing" : ""} ${className}`}
+      ref={rootRef}
+      className={`vora-vid ${fit === "contain" ? "is-contain" : "is-cover"}${scrubbing ? " is-scrubbing" : ""}${started && (ui || !playing || scrubbing) ? " is-ui" : ""} ${className}`}
+      onPointerMove={() => { if (!ui) poke(); }}
+      onPointerLeave={(e) => { if (e.pointerType === "mouse") poke(500); }}
       style={{ "--vid-accent": accent.hex, "--vid-rgb": accent.rgb, ...(aspect ? { aspectRatio: aspect } : {}), ...style }}
     >
       <VoraVideoStyle />
@@ -8829,6 +8653,7 @@ function VoraVideo({
         src={src}
         poster={poster || undefined}
         playsInline
+        muted={ambient || undefined}
         preload="metadata"
         disablePictureInPicture
         onLoadedMetadata={(e) => {
@@ -8855,8 +8680,14 @@ function VoraVideo({
           }
           if (track) track.onTime(e);
         }}
-        onPlay={(e) => { setPlaying(true); setStarted(true); if (track) track.onPlay(e); }}
-        onPause={() => { setPlaying(false); setBuffering(false); clearStall(); }}
+        onPlay={(e) => { setPlaying(true); if (!ambient || !e.currentTarget.muted) setStarted(true); amb.current.auto = true; if (track) track.onPlay(e); }}
+        onPause={() => {
+          setPlaying(false); setBuffering(false); clearStall();
+          // stopped by a person (or by the large view taking over): the page does not start it again by itself
+          if (!amb.current.byPage) amb.current.auto = false;
+          amb.current.byPage = false;
+        }}
+        onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
         onSeeking={(e) => { if (track) track.onSeeking(e); }}
         onEnded={(e) => { setPlaying(false); if (onEnded) onEnded(e); }}
       />
@@ -8865,43 +8696,88 @@ function VoraVideo({
         role="button"
         tabIndex={0}
         aria-label={label}
-        onClick={toggle}
-        onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggle(); } }}
+        onClick={() => { toggle(); poke(); }}
+        onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggle(); poke(); } }}
       >
         {!started && (
           <div className="vora-vid-shade" aria-hidden>
-            <div className="vora-vid-pill"><SoundGlyph color={accent.hex} />Tap for sound</div>
+            <div className="vora-vid-pill"><span className="vora-vid-pill-ico"><SoundGlyph color="#fff" /></span>Tap for sound</div>
           </div>
         )}
         {started && !playing && !buffering && (
-          <div className="vora-vid-paused" aria-hidden><span>▶</span></div>
+          <div className="vora-vid-paused" aria-hidden><span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.6v14.8a1 1 0 0 0 1.5.86l12.6-7.4a1 1 0 0 0 0-1.72L8.5 3.74A1 1 0 0 0 7 4.6z" /></svg></span></div>
         )}
         {started && buffering && (
           <div className="vora-vid-paused" aria-hidden><i className="vora-vid-spin" /></div>
         )}
       </div>
-      {started && (
-        <div
-          ref={barRef}
-          className="vora-vid-bar"
-          onPointerDown={onBarDown}
-          onPointerMove={onBarMove}
-          onPointerUp={onBarUp}
-          onPointerCancel={onBarUp}
-          onClick={(e) => e.stopPropagation()}
-          aria-hidden
-        >
-          <div className="vora-vid-line">
-            <div className="vora-vid-fill" style={{ width: `${Math.round(progress * 1000) / 10}%` }} />
-            <span className="vora-vid-knob" style={{ left: `${Math.round(progress * 1000) / 10}%` }} />
-          </div>
-        </div>
-      )}
-      {started && playing && remaining > 0.5 && <span className="vora-vid-time" aria-hidden>{fmtClock(remaining)}</span>}
-      {onLarger && (
-        <button type="button" className="vora-vid-larger" onClick={(e) => { e.stopPropagation(); onLarger(); }} aria-label="Watch larger">
-          ⤢ Larger
+      {onLarger && largerWhen !== "started" && !started && (
+        <button type="button" className="vora-vid-key vora-vid-larger" onClick={(e) => { e.stopPropagation(); onLarger(); }} aria-label="Open the large view" title="Large view">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M14.5 4H20v5.5M20 4l-6.5 6.5M9.5 20H4v-5.5M4 20l6.5-6.5" />
+          </svg>
         </button>
+      )}
+      {started && <div className="vora-vid-thin" aria-hidden><i style={{ width: `${Math.round(progress * 1000) / 10}%` }} /></div>}
+      {started && (
+        <div className="vora-vid-dock" onClick={(e) => e.stopPropagation()} onPointerMove={() => poke()} onFocus={() => poke(6000)}>
+          <button type="button" className="vora-vid-key is-main" onClick={() => { toggle(); poke(); }} aria-label={playing ? "Pause" : "Play"}>
+            {playing ? (
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="6" y="4.5" width="4.4" height="15" rx="1.3" /><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.3" /></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M7 4.6v14.8a1 1 0 0 0 1.5.86l12.6-7.4a1 1 0 0 0 0-1.72L8.5 3.74A1 1 0 0 0 7 4.6z" /></svg>
+            )}
+          </button>
+          <div
+            ref={barRef}
+            className="vora-vid-bar"
+            role="slider"
+            tabIndex={0}
+            aria-label="Position in the clip"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            onPointerDown={onBarDown}
+            onPointerMove={onBarMove}
+            onPointerUp={onBarUp}
+            onPointerCancel={onBarUp}
+            onKeyDown={(e) => {
+              const v = ref.current;
+              if (!v || !v.duration) return;
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                try { v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + (e.key === "ArrowLeft" ? -5 : 5))); } catch { /* */ }
+                poke();
+              }
+            }}
+          >
+            <div className="vora-vid-line">
+              <div className="vora-vid-fill" style={{ width: `${Math.round(progress * 1000) / 10}%` }} />
+              <span className="vora-vid-knob" style={{ left: `${Math.round(progress * 1000) / 10}%` }} />
+            </div>
+          </div>
+          <span className="vora-vid-time" aria-hidden>{fmtClock(Math.max(0, remaining))}</span>
+          <button type="button" className={`vora-vid-key${muted ? " is-off" : ""}`} onClick={() => { toggleSound(); poke(); }} aria-label={muted ? "Turn the sound on" : "Turn the sound off"} aria-pressed={!muted}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M11 5L6 9H2.8v6H6l5 4V5z" fill="currentColor" />
+              {muted ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <><path d="M15.5 9.2c.9.8 1.4 1.8 1.4 2.8s-.5 2-1.4 2.8" /><path d="M18.4 6.4c1.7 1.6 2.6 3.5 2.6 5.6s-.9 4-2.6 5.6" /></>}
+            </svg>
+          </button>
+          {onLarger && (
+            <button type="button" className={`vora-vid-key is-large${largerWhen === "started" ? " is-phone" : ""}`} onClick={() => onLarger()} aria-label="Open the large view" title="Large view">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M14.5 4H20v5.5M20 4l-6.5 6.5M9.5 20H4v-5.5M4 20l6.5-6.5" />
+              </svg>
+            </button>
+          )}
+          {onSmaller && (
+            <button type="button" className="vora-vid-key" onClick={() => onSmaller()} aria-label="Close the large view" title="Close the large view">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M20 4l-6 6M14 4.8V10h5.2M4 20l6-6M10 19.2V14H4.8" />
+              </svg>
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -8910,22 +8786,36 @@ function VoraVideo({
 // The pop-out's own styles, injected once wherever it first opens (the board,
 // the Stage 2 landing or the viral clip) so it never depends on a page's sheet.
 const VORA_POPOUT_CSS = `
-  .vora-s2-pop { position: fixed; inset: 0; z-index: 9000; background: rgba(0,0,0,0.92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
-.vora-s2-pop-inner { position: relative; height: min(84vh, calc(92vw * 16 / 9)); aspect-ratio: 9 / 16; max-width: 92vw; border-radius: 14px; overflow: hidden; background: #000; border: 1px solid rgba(255,255,255,0.12); }
+  .vora-s2-pop { position: fixed; inset: 0; z-index: 9000; overflow: hidden; background: rgba(3,3,5,0.8); -webkit-backdrop-filter: blur(26px) saturate(1.2); backdrop-filter: blur(26px) saturate(1.2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; animation: voraPopFade 0.3s ease both; }
+.vora-s2-pop-inner { position: relative; flex: none; height: min(84vh, calc(92vw * 16 / 9)); aspect-ratio: 9 / 16; max-width: 92vw; border-radius: 20px; overflow: hidden; background: #000;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.14), 0 0 0 7px rgba(255,255,255,0.045), 0 0 0 8px rgba(255,255,255,0.08), 0 50px 120px -30px rgba(0,0,0,0.95), 0 0 110px -10px rgba(var(--pop-rgb, 255,255,255), 0.3);
+  animation: voraPopIn 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+.vora-s2-pop-inner.is-turned { max-width: none; transform: rotate(90deg); animation: none; }
 .vora-s2-pop-inner video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
-.vora-s2-pop-close { position: absolute; top: 10px; right: 10px; z-index: 4; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.6); color: #fff; font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.vora-s2-pop-stats { display: flex; gap: 18px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255,255,255,0.5); }
+.vora-s2-pop-close, .vora-s2-pop-turn { position: absolute; top: 12px; right: 12px; z-index: 4; width: 40px; height: 36px; padding: 0; border: 0; border-radius: 11px; color: #fff; font-size: 14px; cursor: pointer; display: grid; place-items: center;
+  background: linear-gradient(180deg, #3a3c44, #1e2025);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 3px 0 #050506, 0 8px 16px rgba(0,0,0,0.5);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.2s ease; -webkit-tap-highlight-color: transparent; }
+.vora-s2-pop-close:hover, .vora-s2-pop-turn:hover { background: linear-gradient(180deg, #474a53, #26282e); }
+.vora-s2-pop-close:active, .vora-s2-pop-turn:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 1px 0 #050506, 0 3px 6px rgba(0,0,0,0.4); }
+.vora-s2-pop-close svg, .vora-s2-pop-turn svg { width: 16px; height: 16px; display: block; }
+.vora-s2-pop-turn { right: 62px; }
+.vora-s2-pop-turn.is-on { color: #08090b; background: linear-gradient(180deg, #ffffff 0%, #f3f4f7 52%, #dde0e7 100%); box-shadow: inset 0 1px 0 #fff, 0 3px 0 #8d929d, 0 8px 16px rgba(0,0,0,0.5); }
+@keyframes voraPopFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes voraPopIn { from { opacity: 0; transform: translateY(14px) scale(0.94); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .vora-s2-pop, .vora-s2-pop-inner { animation: none; } }
+.vora-s2-pop-stats { position: relative; display: flex; gap: 18px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255,255,255,0.5); }
 .vora-s2-pop-stats strong { color: #fff; font-family: 'Switzer', sans-serif; font-size: 14px; letter-spacing: -0.01em; text-transform: none; margin-right: 4px; }
 `;
 function VoraPopoutStyle() {
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     const id = "vora-popout-css";
-    if (document.getElementById(id)) return undefined;
-    const el = document.createElement("style");
-    el.id = id;
-    el.textContent = VORA_POPOUT_CSS;
-    document.head.appendChild(el);
+    // One sheet for every player on the page. If it is there already it is brought up to date, so a tab left
+    // open across a change never draws new controls with an old sheet.
+    let el = document.getElementById(id);
+    if (!el) { el = document.createElement("style"); el.id = id; document.head.appendChild(el); }
+    if (el.textContent !== VORA_POPOUT_CSS) el.textContent = VORA_POPOUT_CSS;
     return undefined;
   }, []);
   return null;
@@ -8934,7 +8824,7 @@ function VoraPopoutStyle() {
 // Enlarged player — a centered pop-out, not the browser's fullscreen (which
 // takes the whole screen over). Picks up where the inline player was and
 // hands the position back on close. Escape or the backdrop closes it.
-function Stage2VideoPopout({ src, poster = "", aspect = "9 / 16", accent = BRAND.blue, stats = [], handle = "", platform = "", statsRef = null, startAt = 0, onClose }) {
+function Stage2VideoPopout({ src, poster = "", aspect = "9 / 16", accent = BRAND.blue, stats = [], handle = "", platform = "", statsRef = null, startAt = 0, onClose, canTurn = false }) {
   const ref = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -8951,13 +8841,29 @@ function Stage2VideoPopout({ src, poster = "", aspect = "9 / 16", accent = BRAND
   // the width, either way inside the viewport.
   const [aw, ah] = String(aspect).split("/").map((n) => parseFloat(n));
   const wide = Number.isFinite(aw) && Number.isFinite(ah) && aw >= ah;
-  const box = wide
-    ? { aspectRatio: aspect, width: `min(92vw, calc(84vh * ${aw} / ${ah}))`, height: "auto" }
-    : { aspectRatio: aspect, height: `min(84vh, calc(92vw * ${ah} / ${aw}))` };
+  // A wide clip on an upright phone is no larger here than on the page. There (canTurn) the player opens on its
+  // side, so it fills the screen and the phone is simply held sideways, and a key sets it upright again; a phone
+  // that rotates by itself needs nothing.
+  const [upright, setUpright] = useState(false);
+  const [turnedPick, setTurnedPick] = useState(true);
+  useEffect(() => {
+    if (!canTurn || !wide || typeof window === "undefined" || !window.matchMedia) return undefined;
+    const mq = window.matchMedia("(orientation: portrait) and (max-width: 760px)");
+    const on = () => setUpright(mq.matches);
+    on();
+    if (mq.addEventListener) mq.addEventListener("change", on); else mq.addListener(on);
+    return () => { if (mq.removeEventListener) mq.removeEventListener("change", on); else mq.removeListener(on); };
+  }, [canTurn, wide]);
+  const turned = upright && turnedPick;
+  const box = turned
+    ? { aspectRatio: aspect, width: `min(88vh, calc(94vw * ${aw} / ${ah}))`, height: "auto" }
+    : wide
+      ? { aspectRatio: aspect, width: `min(92vw, calc(84vh * ${aw} / ${ah}))`, height: "auto" }
+      : { aspectRatio: aspect, height: `min(84vh, calc(92vw * ${ah} / ${aw}))` };
   const overlay = (
-    <div className="vora-s2-pop" onClick={close} role="dialog" aria-modal="true" aria-label="Video">
+    <div className="vora-s2-pop" onClick={close} role="dialog" aria-modal="true" aria-label="Video" style={{ "--pop-rgb": accent.rgb }}>
       <VoraPopoutStyle />
-      <div className="vora-s2-pop-inner" style={box} onClick={(e) => e.stopPropagation()}>
+      <div className={`vora-s2-pop-inner${turned ? " is-turned" : ""}`} style={box} onClick={(e) => e.stopPropagation()}>
         <VoraVideo
           src={src}
           poster={poster}
@@ -8968,9 +8874,20 @@ function Stage2VideoPopout({ src, poster = "", aspect = "9 / 16", accent = BRAND
           track={track}
           startAt={startAt}
           autoPlay
+          turned={turned}
+          onSmaller={close}
           style={{ width: "100%", height: "100%" }}
         />
-        <button type="button" className="vora-s2-pop-close" onClick={close} aria-label="Close">✕</button>
+        {upright && (
+          <button type="button" className={`vora-s2-pop-turn${turned ? " is-on" : ""}`} onClick={() => setTurnedPick((v) => !v)} aria-pressed={turned} aria-label={turned ? "Turn the video upright" : "Turn the video sideways to fill the screen"}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" />
+            </svg>
+          </button>
+        )}
+        <button type="button" className="vora-s2-pop-close" onClick={close} aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
       </div>
       {(stats.length > 0 || handle) && (
         <div className="vora-s2-pop-stats" onClick={(e) => e.stopPropagation()}>
@@ -11552,7 +11469,14 @@ function CareersApp() {
     <main style={{ background: "#000", color: "#fff", minHeight: "100vh", overflowX: "clip" }}>
       <style>{`
         @import url('https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap');
-        @import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500&family=Instrument+Serif:ital@1&display=swap');
+        .vora-roll-line { position: relative; height: 1px; margin: 0 auto; width: min(1180px, 86%); overflow: hidden;
+          background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.11) 18%, rgba(255,255,255,0.11) 82%, rgba(255,255,255,0) 100%); }
+        .vora-roll-line span { position: absolute; top: 0; left: 0; width: 180px; height: 1px; will-change: transform;
+          background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,0.85), rgba(255,255,255,0));
+          animation: voraRollLine 7s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+        @keyframes voraRollLine { 0% { transform: translateX(-180px); } 60%, 100% { transform: translateX(1180px); } }
+        @media (prefers-reduced-motion: reduce) { .vora-roll-line span { display: none; } }
         body { background: #000; overflow-x: clip; }
         * { -webkit-tap-highlight-color: transparent; }
         ::selection { background: rgba(${BRAND.gold.rgb}, 0.4); color: #000; }
@@ -11593,6 +11517,102 @@ function CareersApp() {
           .vora-apply-btn:not(:disabled):hover { transform: none; }
         }
 
+        /* The hero's headline: white lit from above, with a few pixels of thickness under each letter, as the logo has. */
+        .vora-h1-3d { background: linear-gradient(180deg, #ffffff 30%, #cfd3db 100%); -webkit-background-clip: text; background-clip: text;
+          -webkit-text-fill-color: transparent; padding-bottom: 0.08em;
+          /* tight tracking pulls the box in past the last letter, and the fill is clipped to the box: give the box
+             that sliver back without moving anything (2026-12-08, the "s" of "open jobs" was cut) */
+          padding-right: 0.09em; margin-right: -0.09em;
+          filter: drop-shadow(0 1px 0 #8d929d) drop-shadow(0 1px 0 #666b75) drop-shadow(0 1px 0 #43474f) drop-shadow(0 10px 22px rgba(255,255,255,0.07)); }
+        @media (max-width: 640px) { .vora-h1-3d { filter: drop-shadow(0 1px 0 #8d929d) drop-shadow(0 1px 0 #50545d); } }
+        /* The hero's button */
+        .vora-cta { position: relative; display: inline-flex; align-items: center; gap: 12px; padding: 14px 16px 14px 30px; border-radius: 999px;
+          color: #08090b; text-decoration: none; font-family: 'Switzer', 'Inter', system-ui, sans-serif; font-size: 16px; font-weight: 600; letter-spacing: -0.012em;
+          background: linear-gradient(180deg, #ffffff 0%, #f3f4f7 52%, #dde0e7 100%);
+          box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(22,26,36,0.12), 0 4px 0 #9399a5, 0 5px 0 #6a6f7a, 0 20px 36px -10px rgba(255,255,255,0.2);
+          transition: transform 0.22s cubic-bezier(0.22,1,0.36,1), box-shadow 0.22s ease; -webkit-tap-highlight-color: transparent; }
+        .vora-cta:hover { transform: translateY(-2px);
+          box-shadow: inset 0 1px 0 #fff, inset 0 -2px 4px rgba(22,26,36,0.12), 0 6px 0 #9399a5, 0 7px 0 #6a6f7a, 0 26px 46px -10px rgba(255,255,255,0.3); }
+        .vora-cta:active { transform: translateY(3px); transition-duration: 0.06s;
+          box-shadow: inset 0 1px 0 #fff, inset 0 -1px 3px rgba(22,26,36,0.16), 0 1px 0 #9399a5, 0 2px 0 #6a6f7a, 0 8px 18px -8px rgba(255,255,255,0.16); }
+        .vora-cta:focus-visible { outline: 2px solid #fff; outline-offset: 5px; }
+        .vora-cta-go { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #fff;
+          background: linear-gradient(180deg, #2a2d34, #0b0c0f); box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 1px 2px rgba(0,0,0,0.35);
+          transition: transform 0.35s cubic-bezier(0.22,1,0.36,1); }
+        .vora-cta:hover .vora-cta-go { transform: translateY(2px); }
+        .vora-hero-line { margin-top: 12px; display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', ui-monospace, monospace;
+          font-size: 10.5px; font-weight: 500; letter-spacing: 0.17em; text-transform: uppercase; color: rgba(255,255,255,0.46); text-align: center; }
+        .vora-hero-line::before, .vora-hero-line::after { content: ''; width: 22px; height: 1px; background: rgba(255,255,255,0.16); }
+        @media (max-width: 640px) { .vora-hero-line { font-size: 9.5px; letter-spacing: 0.13em; gap: 8px; } .vora-hero-line::before, .vora-hero-line::after { width: 12px; } }
+        @media (prefers-reduced-motion: reduce) { .vora-cta, .vora-cta-go { transition: none; } }
+
+        /* A row's title: the lander headline's look at row size (white lit from above, a thin edge underneath). The
+           coloured asterisk in front keeps its own colour (set where it is drawn). */
+        .vora-row-h { color: #fff; opacity: 0.86; transition: opacity 0.35s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+        .vora-row-h.is-hot { opacity: 1; }
+        .vora-row-title { background: linear-gradient(180deg, #ffffff 34%, #d3d7de 100%); -webkit-background-clip: text; background-clip: text;
+          -webkit-text-fill-color: transparent; padding-bottom: 0.14em; padding-right: 0.07em; margin-right: -0.07em;
+          filter: drop-shadow(0 1px 0 #7f848f) drop-shadow(0 1px 0 #454951); }
+        /* under a row that is hovered or open, a hairline in its colour draws across from the left */
+        .vora-pay { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; font-family: 'Switzer', 'Inter', system-ui, sans-serif; }
+      .vora-pay-amt { font-size: 23px; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: #3DDC84;
+        text-shadow: 0 0 14px rgba(34,197,94,0.3); }
+      .vora-pay-unit { font-size: 13px; font-weight: 500; letter-spacing: -0.005em; color: rgba(255,255,255,0.46); }
+      @media (max-width: 760px) { .vora-pay-amt { font-size: 20px; } }
+      .vora-rowli { position: relative; }
+        .vora-rowli::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+          background: linear-gradient(90deg, rgb(var(--c)), rgba(var(--c),0.25) 42%, rgba(var(--c),0) 78%);
+          transform: scaleX(0); transform-origin: left; transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1); }
+        .vora-rowli.is-hot::after { transform: scaleX(1); }
+        .vora-ops-lead { margin: 0 0 20px; font-family: 'Switzer', 'Inter', system-ui, sans-serif; font-weight: 600; font-size: clamp(20px, 2.5vw, 29px);
+          line-height: 1.15; letter-spacing: -0.035em; color: rgba(255,255,255,0.94); text-wrap: balance; }
+        @media (max-width: 760px) { .vora-ops-tiles { grid-template-columns: 1fr !important; } .vora-row-title { filter: drop-shadow(0 1px 0 #6a6f79); } }
+        @media (prefers-reduced-motion: reduce) { .vora-row-h, .vora-rowli::after { transition: none; } }
+
+        /* The "this opens" mark on a row (RowToggle). */
+        .vora-tog { position: relative; display: block; flex: none; align-self: center; }
+        .vora-tog::before, .vora-tog::after { content: ''; position: absolute; }
+        /* the switch: a shallow track, a white knob. Light on purpose, and it answers the press itself: the knob
+           starts across while the pointer is still down, and the slide takes a fifth of a second with no bounce
+           (2026-12-08, James: "reacts a little bit delayed, and it's a little heavy … smoother … lighter"). */
+        .vora-tog.is-switch { width: 40px; height: 22px; border-radius: 11px;
+          background: rgba(255,255,255,0.09);
+          box-shadow: inset 0 1px 2px rgba(0,0,0,0.55), inset 0 0 0 1px rgba(255,255,255,0.07);
+          transition: box-shadow 0.18s ease; }
+        .vora-tog.is-switch::after { inset: 0; border-radius: inherit; opacity: 0;
+          background: rgb(var(--c)); box-shadow: inset 0 1px 2px rgba(0,0,0,0.3); transition: opacity 0.18s ease; }
+        .vora-tog.is-switch::before { z-index: 1; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%;
+          background: linear-gradient(180deg, #ffffff, #e6e8ee);
+          box-shadow: 0 1px 0 rgba(120,126,138,0.9), 0 2px 4px rgba(0,0,0,0.4);
+          transition: transform 0.2s cubic-bezier(0.25,0.8,0.3,1); }
+        .vora-tog.is-switch.is-hot { box-shadow: inset 0 1px 2px rgba(0,0,0,0.55), inset 0 0 0 1px rgba(var(--c),0.8); }
+        .vora-tog.is-switch.is-hot::before { transform: translateX(2px); }
+        .vora-pos-row:active .vora-tog.is-switch:not(.is-open)::before { transform: translateX(9px); transition-duration: 0.08s; }
+        .vora-pos-row:active .vora-tog.is-switch.is-open::before { transform: translateX(9px); transition-duration: 0.08s; }
+        .vora-tog.is-switch.is-open::before { transform: translateX(18px); }
+        .vora-tog.is-switch.is-open::after { opacity: 1; }
+        /* the two keys: a raised dark key that stays pressed, lit in the row's colour, while its row is open */
+        .vora-tog.is-caret, .vora-tog.is-plus { width: 40px; height: 34px; margin-bottom: 3px; border-radius: 11px;
+          background: linear-gradient(180deg, #3a3c44, #1e2025);
+          box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 3px 0 #050506, 0 6px 10px rgba(0,0,0,0.45);
+          transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.3s ease; }
+        .vora-tog.is-caret::before, .vora-tog.is-caret::after, .vora-tog.is-plus::before, .vora-tog.is-plus::after {
+          left: 50%; top: 50%; height: 2px; border-radius: 2px; background: #fff; transition: transform 0.5s cubic-bezier(0.22,1,0.36,1); }
+        .vora-tog.is-caret::before, .vora-tog.is-caret::after { width: 9px; margin: -1px 0 0 -4.5px; }
+        .vora-tog.is-caret::before { transform: translate(-2.9px, 1px) rotate(42deg); }
+        .vora-tog.is-caret::after { transform: translate(2.9px, 1px) rotate(-42deg); }
+        .vora-tog.is-caret.is-open::before { transform: translate(-2.9px, -1px) rotate(-42deg); }
+        .vora-tog.is-caret.is-open::after { transform: translate(2.9px, -1px) rotate(42deg); }
+        .vora-tog.is-plus::before, .vora-tog.is-plus::after { width: 13px; margin: -1px 0 0 -6.5px; }
+        .vora-tog.is-plus::after { transform: rotate(90deg); }
+        .vora-tog.is-plus.is-open::after { transform: rotate(0deg); }
+        .vora-tog.is-caret.is-hot, .vora-tog.is-plus.is-hot { background: linear-gradient(180deg, #484b54, #27292f); transform: translateY(-1px);
+          box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 0 #050506, 0 8px 14px rgba(0,0,0,0.5); }
+        .vora-tog.is-caret.is-open, .vora-tog.is-plus.is-open { transform: translateY(2px);
+          background: linear-gradient(180deg, rgba(var(--c),0.75), rgba(var(--c),0.95));
+          box-shadow: inset 0 2px 3px rgba(0,0,0,0.35), 0 1px 0 #050506, 0 0 18px rgba(var(--c),0.35); }
+        @media (prefers-reduced-motion: reduce) { .vora-tog, .vora-tog::before, .vora-tog::after { transition: none; } }
+
         /* MOBILE — bigger tap targets, tighter rhythm */
         @media (max-width: 760px) {
           .vora-pos-row {
@@ -11601,8 +11621,11 @@ function CareersApp() {
             padding: 28px 0 !important;
             min-height: 92px !important;
           }
-          .vora-pos-salary { grid-column: 1 / -1 !important; align-items: flex-start !important; }
-          .vora-pos-arrow { display: none !important; }
+          .vora-pos-salary { grid-column: 1 / -1 !important; align-items: flex-start !important; justify-self: start !important; }
+          .vora-pos-row { position: relative; }
+          .vora-tog { position: absolute; right: 0; top: 50%; margin-top: -11px; }
+          .vora-tog.is-caret, .vora-tog.is-plus { margin-top: -19px; }
+          .vora-tog.vora-tog-job { top: auto; bottom: 24px; margin-top: 0; }
           .vora-chapter {
             grid-template-columns: 1fr !important;
             gap: 14px !important;
@@ -11671,7 +11694,7 @@ function CareersApp() {
             setOpenChapter={setOpenChapter}
             sections={sections}
           />
-          <Footer />
+          <Footer mark />
         </>
       ) : (
         <BusinessView onBack={goCareers} sections={sections} />
