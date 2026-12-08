@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -80,8 +81,34 @@ function localApplyStandIn() {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+// Round flags after "Hiring globally." (src/motion/HiringFlags.jsx): the visitor's own country's flag is fetched from
+// /flags/XX.svg. The files are the square cuts in country-flag-icons (MIT); the build copies them into the output and
+// the dev server serves them from the package, so none of them is kept in this repo or weighs on the page's script.
+function flagFiles() {
+  const dir = resolve(__dirname, "node_modules/country-flag-icons/1x1");
+  return {
+    name: "vora-flags",
+    configureServer(server) {
+      server.middlewares.use("/flags", (req, res, next) => {
+        const m = /^\/([A-Z]{2})\.svg(?:\?|$)/.exec(req.url || "");
+        if (!m) return next();
+        try {
+          const body = readFileSync(join(dir, `${m[1]}.svg`));
+          res.setHeader("content-type", "image/svg+xml");
+          return res.end(body);
+        } catch { return next(); }
+      });
+    },
+    generateBundle() {
+      for (const name of readdirSync(dir)) {
+        if (/^[A-Z]{2}\.svg$/.test(name)) this.emitFile({ type: "asset", fileName: `flags/${name}`, source: readFileSync(join(dir, name)) });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), localApplyStandIn()],
+  plugins: [react(), localApplyStandIn(), flagFiles()],
   // Two HTML shells over one app: index.html for vora.biz, apply.html (no
   // brand, no pixel, no icons) for the job-board funnel domain — vercel.json
   // serves it by host.

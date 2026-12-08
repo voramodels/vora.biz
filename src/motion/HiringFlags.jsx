@@ -1,10 +1,23 @@
-// Where Vora hires most, said without words: small round flags after "Hiring globally." (Philippines, United States,
-// South Africa, Mexico, Argentina; James, 2026-12-08). The first two are the ones he wants seen first, so they are
-// larger and stand in front (`lead`). Drawn here as plain shapes, because flag emoji show as two letters on Windows.
-// They arrive one after another and stand a little over each other, like a row of coins. On a phone they come in
-// close together, right behind their line (one by one they read as things popping up late, 2026-12-08). `wait` holds
-// them back while the hero's own entrance is held (the page waits for its typeface).
-import React from 'react';
+// Who Vora is hiring, said without words: small round flags after "Hiring globally."
+//
+// Two at most (2026-12-08, James: "instead of showing a bunch of flags, it should just show the USA flag and the flag
+// of whatever the login comes from … we more often resonate with the person who taps, and there's less clutter"):
+// the United States, and the visitor's own country (`country`, the two letters the page already resolves for the pay
+// tiers). A visitor in the United States, or one whose country is not known, sees the one flag.
+//
+// Five flags are drawn here as plain shapes, composed for a round crop (the row used to be these five: Philippines,
+// United States, South Africa, Mexico, Argentina; `all` still draws it). Every other country's flag comes from
+// country-flag-icons (MIT), its square cut: the build copies those files to /flags/XX.svg (vite.config.js,
+// `flagFiles`), and only the one a visitor needs is ever fetched. Flag emoji are not used: on Windows they show as
+// two letters.
+//
+// `wait` holds the row back while the hero's own entrance is held. The row also holds itself, for a moment, while a
+// fetched flag is on its way, so the two arrive together.
+import React, { useEffect, useState } from 'react';
+
+const fileFor = (cc) => `/flags/${cc}.svg`;
+const nameOf = (cc) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch { return cc; } };
+
 
 const FLAGS = [
   { id: 'ph', name: 'Philippines', lead: true, side: 'xMinYMid', art: (
@@ -58,7 +71,7 @@ const CSS = `
   box-shadow: 0 0 0 2px #000, 0 0 0 3px rgba(255,255,255,0.3), 0 0 16px rgba(255,255,255,0.12), 0 6px 14px rgba(0,0,0,0.6); }
 .vflag.is-lead:first-child { margin-left: 0; }
 .vflag.is-lead + .vflag:not(.is-lead) { margin-left: -0.16em; }
-.vflag svg { display: block; width: 100%; height: 100%; }
+.vflag svg, .vflag img { display: block; width: 100%; height: 100%; }
 .vflag::after { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
   background: linear-gradient(160deg, rgba(255,255,255,0.34), rgba(255,255,255,0) 45%, rgba(0,0,0,0.22)); }
 /* Under a mouse the row opens out a little. Never under a finger: a tap is a hover that stays, the wider row no
@@ -74,13 +87,42 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) { .vflag { animation: none; transition: none; } }
 `;
 
-export default function HiringFlags({ wait = false }) {
+const DRAWN = Object.fromEntries(FLAGS.map((f) => [f.id.toUpperCase(), f]));
+
+export default function HiringFlags({ wait = false, country = null, all = false }) {
+  const cc = !all && typeof country === 'string' && /^[A-Za-z]{2}$/.test(country) && country.toUpperCase() !== 'US' ? country.toUpperCase() : null;
+  const drawn = cc ? DRAWN[cc] : null;
+  const file = cc && !drawn ? fileFor(cc) : null;
+  const [got, setGot] = useState(null);          // { cc, ok } once the fetched flag has loaded, or failed to
+  const [late, setLate] = useState(false);       // it did not come in time: the row goes ahead without waiting
+  useEffect(() => {
+    if (!file) return undefined;
+    let gone = false;
+    setLate(false);
+    const giveUp = setTimeout(() => { if (!gone) setLate(true); }, 900);
+    const img = new Image();
+    img.onload = () => { if (!gone) setGot({ cc, ok: true }); };
+    img.onerror = () => { if (!gone) setGot({ cc, ok: false }); };      // no such flag: the United States alone
+    img.src = file;
+    return () => { gone = true; clearTimeout(giveUp); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cc]);
+
+  const known = got && got.cc === cc ? got : null;
+  const fetched = file && !(known && !known.ok) ? { id: cc.toLowerCase(), name: nameOf(cc), url: known ? file : null } : null;
+  const row = all ? FLAGS : [DRAWN.US, ...(drawn ? [drawn] : fetched ? [fetched] : [])].map((f) => ({ ...f, lead: true }));
+  const holding = wait || (!!file && !known && !late);
+  const label = all
+    ? `Hiring in ${FLAGS.map((f) => f.name).join(', ')} and worldwide`
+    : `Hiring worldwide, including ${row.map((f) => (f.id === 'us' ? 'the United States' : f.name)).join(' and ')}`;
   return (
-    <span className={`vflags${wait ? ' is-wait' : ''}`} role="img" aria-label={`Hiring in ${FLAGS.map((f) => f.name).join(', ')} and worldwide`}>
+    <span className={`vflags${holding ? ' is-wait' : ''}`} role="img" aria-label={label}>
       <style>{CSS}</style>
-      {FLAGS.map((f, i) => (
+      {row.map((f, i) => (
         <span key={f.id} className={`vflag${f.lead ? ' is-lead' : ''}`} title={f.name} style={{ '--i': i }}>
-          <svg viewBox="0 0 30 20" preserveAspectRatio={`${f.side} slice`} aria-hidden="true">{f.art}</svg>
+          {f.art
+            ? <svg viewBox="0 0 30 20" preserveAspectRatio={`${f.side} slice`} aria-hidden="true">{f.art}</svg>
+            : f.url ? <img src={f.url} alt="" draggable={false} /> : null}
         </span>
       ))}
     </span>

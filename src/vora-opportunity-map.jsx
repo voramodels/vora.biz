@@ -1440,7 +1440,15 @@ function Hero({ meta }) {
   const [quiet] = useState(() => quietDevice());
   const [markLive, setMarkLive] = useState(false);
   // the whole entrance (logo, words, button, belt) waits for the typeface and then comes in as one piece
-  const fontsIn = useFontsReady(HERO_FONTS);
+  // …and, briefly, for the server's word on the visitor's country: its flag stands at the end of the tagline, and a
+  // flag arriving (or changing from the device's guess) after the line is up would nudge the words sideways. The
+  // answer usually lands while the typeface is still loading; a session that already has it waits for nothing; and
+  // the wait is never longer than 0.6 s, after which the device's guess stands in.
+  const fontsLoaded = useFontsReady(HERO_FONTS);
+  const geo = useGeo();
+  const [geoWaited, setGeoWaited] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setGeoWaited(true), 600); return () => clearTimeout(t); }, []);
+  const fontsIn = fontsLoaded && (GEO_AUTHORITATIVE.has(geo.source) || geoWaited);
   const logoH = isMobile
     ? Math.max(64, Math.min(96, w * 0.22))
     : Math.max(110, Math.min(220, w * 0.15, h - 560));
@@ -1535,7 +1543,7 @@ function Hero({ meta }) {
               {taglineGreen}
             </span>
             {taglineAfter}
-            <HiringFlags wait={!fontsIn} />
+            <HiringFlags wait={!fontsIn} country={geo.code} />
           </span>
         </p>
       </Reveal>
