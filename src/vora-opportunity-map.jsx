@@ -11512,9 +11512,11 @@ function CareersApp() {
 
   return (
     <main style={{ background: "#000", color: "#fff", minHeight: "100vh", overflowX: "clip" }}>
+      {/* No @import in here, ever. The typefaces come from the page's <head> (index.html, apply.html). While an
+          @import in a <style> the app adds is still loading, Safari applies NONE of the app's <style> blocks and
+          paints anyway: on a slow connection a phone drew the belt's platform logos unstyled, each as wide as the
+          screen, until the typeface file landed (James, 2026-12-08: "enlarged apps ... a total UI nightmare"). */}
       <style>{`
-        @import url('https://api.fontshare.com/v2/css?f[]=switzer@400,500,600,700&display=swap');
-        @import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500&family=Instrument+Serif:ital@1&display=swap');
         .vora-roll-line { position: relative; height: 1px; margin: 0 auto; width: min(1180px, 86%); overflow: hidden;
           background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.11) 18%, rgba(255,255,255,0.11) 82%, rgba(255,255,255,0) 100%); }
         .vora-roll-line span { position: absolute; top: 0; left: 0; width: 180px; height: 1px; will-change: transform;
