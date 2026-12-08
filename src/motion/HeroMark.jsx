@@ -38,7 +38,7 @@ export default function HeroMark({ height, onLive }) {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      style={{ position: 'absolute', display: 'block', pointerEvents: 'none', opacity: 0, transition: 'opacity 0.3s ease', willChange: 'transform' }}
+      style={{ position: 'absolute', display: 'block', pointerEvents: 'none', opacity: 0, transition: 'opacity 0.55s ease', willChange: 'transform' }}
     />
   );
 }

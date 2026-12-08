@@ -1,7 +1,9 @@
 // Where Vora hires most, said without words: small round flags after "Hiring globally." (Philippines, United States,
 // South Africa, Mexico, Argentina; James, 2026-12-08). The first two are the ones he wants seen first, so they are
 // larger and stand in front (`lead`). Drawn here as plain shapes, because flag emoji show as two letters on Windows.
-// They arrive one after another and stand a little over each other, like a row of coins.
+// They arrive one after another and stand a little over each other, like a row of coins. On a phone they come in
+// close together, right behind their line (one by one they read as things popping up late, 2026-12-08). `wait` holds
+// them back while the hero's own entrance is held (the page waits for its typeface).
 import React from 'react';
 
 const FLAGS = [
@@ -61,13 +63,16 @@ const CSS = `
   background: linear-gradient(160deg, rgba(255,255,255,0.34), rgba(255,255,255,0) 45%, rgba(0,0,0,0.22)); }
 .vflags:hover .vflag { margin-left: 0.12em; }
 .vflags:hover .vflag:first-child { margin-left: 0; }
+.vflags.is-wait .vflag { animation: none; opacity: 0; }
 @keyframes vflagIn { from { opacity: 0; transform: translateY(0.35em) scale(0.6); } to { opacity: 1; transform: none; } }
+@keyframes vflagInSoft { from { opacity: 0; transform: translateY(0.2em) scale(0.9); } to { opacity: 1; transform: none; } }
+@media (max-width: 640px) { .vflag { animation-name: vflagInSoft; animation-duration: 0.6s; animation-delay: calc(var(--i) * 35ms + 420ms); } }
 @media (prefers-reduced-motion: reduce) { .vflag { animation: none; transition: none; } }
 `;
 
-export default function HiringFlags() {
+export default function HiringFlags({ wait = false }) {
   return (
-    <span className="vflags" role="img" aria-label={`Hiring in ${FLAGS.map((f) => f.name).join(', ')} and worldwide`}>
+    <span className={`vflags${wait ? ' is-wait' : ''}`} role="img" aria-label={`Hiring in ${FLAGS.map((f) => f.name).join(', ')} and worldwide`}>
       <style>{CSS}</style>
       {FLAGS.map((f, i) => (
         <span key={f.id} className={`vflag${f.lead ? ' is-lead' : ''}`} title={f.name} style={{ '--i': i }}>

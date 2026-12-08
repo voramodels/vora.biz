@@ -1158,9 +1158,38 @@ function useVoraData() {
 }
 
 /* ─── Reveal: scroll-driven fade-up via IntersectionObserver ─── */
-function Reveal({ children, delay = 0, className }) {
+// True once the page's typeface is in (or after `maxWait`, whichever is first). The hero's words wait for it, so they
+// are never laid out in the stand-in face and then jump when Switzer arrives: on a phone that made the tagline wrap
+// onto two lines and snap back to one during the entrance (James, 2026-12-08: "glitches … when you first load").
+// fonts.load() answers with an empty list while the font's stylesheet has not arrived yet, so that case asks again.
+function useFontsReady(specs, maxWait = 1000) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let gone = false, again = 0;
+    const done = () => { if (!gone) setReady(true); };
+    const stop = setTimeout(done, maxWait);
+    const ask = () => {
+      if (gone) return;
+      let fonts = null;
+      try { fonts = document.fonts; } catch { /* no font loading API */ }
+      if (!fonts || !fonts.load) { done(); return; }
+      Promise.all(specs.map((spec) => fonts.load(spec))).then((got) => {
+        if (got.every((faces) => faces.length > 0)) done();
+        else again = setTimeout(ask, 50);
+      }, done);
+    };
+    ask();
+    return () => { gone = true; clearTimeout(stop); clearTimeout(again); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return ready;
+}
+const HERO_FONTS = ["700 31px Switzer", "500 17px Switzer"];
+
+function Reveal({ children, delay = 0, className, hold = false }) {
   const ref = useRef(null);
-  const [visible, setVisible] = useState(false);
+  const [seen, setVisible] = useState(false);
+  const visible = seen && !hold;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -1410,12 +1439,18 @@ function Hero({ meta }) {
   const primaryLabel = meta?.primaryButtonLabel || "Job Opportunities";
   const [quiet] = useState(() => quietDevice());
   const [markLive, setMarkLive] = useState(false);
+  // the whole entrance (logo, words, button, belt) waits for the typeface and then comes in as one piece
+  const fontsIn = useFontsReady(HERO_FONTS);
   const logoH = isMobile
     ? Math.max(64, Math.min(96, w * 0.22))
     : Math.max(110, Math.min(220, w * 0.15, h - 560));
   // A click anywhere on the hero: the asterisk turns once and a ring runs out through the dots (HeroMark and
   // HeroField listen for this). Nothing listens on a device that asks for less motion.
+  // A finger that lands on something you can press is for that thing: on a phone the button, a link or a belt chip
+  // does not also set off the effect (2026-12-08: tapping around was "a little bit much on the mobile interface").
   const onHeroClick = (e) => {
+    const touch = isMobile || e.nativeEvent?.pointerType === "touch";
+    if (touch && e.target?.closest?.("a, button, [role='button'], .vcred-item")) return;
     try { window.dispatchEvent(new CustomEvent("vora:hero-click", { detail: { x: e.clientX, y: e.clientY } })); } catch { /* an old browser: no effect */ }
   };
 
@@ -1431,7 +1466,7 @@ function Hero({ meta }) {
         alignItems: "center",
         justifyContent: "center",
         padding: isMobile
-          ? "calc(env(safe-area-inset-top) + 56px) 22px calc(env(safe-area-inset-bottom) + 108px)"
+          ? "calc(env(safe-area-inset-top) + 56px) 22px calc(env(safe-area-inset-bottom) + 132px)"
           : "120px 24px 132px",
         boxSizing: "border-box",
       }}
@@ -1440,11 +1475,11 @@ function Hero({ meta }) {
           asterisks (HeroStars in motion/HeroMark.jsx) were taken off the page 2026-12-08; the component is kept. */}
       <HeroField still={quiet} phone={isMobile} />
 
-      <Reveal>
+      <Reveal hold={!fontsIn}>
         <div style={{ display: "flex", justifyContent: "center" }}>
           {/* The logo picture paints first; the solid, lit wordmark is drawn on the same outlines and takes over. */}
           <div data-fx-quiet style={{ position: "relative" }}>
-            <div style={{ opacity: markLive ? 0 : 1, transition: "opacity 0.2s ease 0.3s" }}>
+            <div style={{ opacity: markLive ? 0 : 1, transition: "opacity 0.3s ease 0.55s" }}>
               <VoraLogo height={logoH} />
             </div>
             {!quiet && (
@@ -1456,7 +1491,7 @@ function Hero({ meta }) {
         </div>
       </Reveal>
 
-      <Reveal delay={0.18}>
+      <Reveal delay={0.18} hold={!fontsIn}>
         <h1
           data-fx-quiet
           className="vora-h1-3d"
@@ -1500,14 +1535,14 @@ function Hero({ meta }) {
               {taglineGreen}
             </span>
             {taglineAfter}
-            <HiringFlags />
+            <HiringFlags wait={!fontsIn} />
           </span>
         </p>
       </Reveal>
 
       {/* One CTA. The "Businesses looking to connect" button was retired
           2026-09-19; the business page stays reachable from the top bar. */}
-      <Reveal delay={0.36}>
+      <Reveal delay={0.36} hold={!fontsIn}>
         <div
           className="vora-hero-ctas"
           data-fx-quiet
@@ -1544,8 +1579,10 @@ function Hero({ meta }) {
           position: "absolute",
           left: 0,
           right: 0,
-          bottom: isMobile ? "calc(env(safe-area-inset-bottom) + 18px)" : 30,
-          animation: "voraFade 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.7s both",
+          // on a phone the belt stands a little higher: an entry's sentence opens under it, up to three lines there
+          bottom: isMobile ? "calc(env(safe-area-inset-bottom) + 46px)" : 30,
+          opacity: fontsIn ? undefined : 0,
+          animation: fontsIn ? "voraFade 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.7s both" : "none",
         }}
       >
         {/* a hairline over the roll, with a light that travels along it */}

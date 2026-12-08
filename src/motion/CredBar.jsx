@@ -4,11 +4,13 @@
 // or tapping it on a phone) eases the belt down to a crawl (it never stops: 2026-12-08, James) and the entry itself
 // comes forward:
 //
-//   an entry with `say`    opens into a glass chip, where it stands, holding a line or two about that platform
-//   an entry with `href`   grows, takes its colour, shows a small arrow, and is a link
+//   an entry with `say`    grows a touch, turns white, and its line or two about that platform fades in under it
+//   an entry with `href`   grows a touch, turns white, shows a small arrow, and is a link
 //
-// Nothing separate appears above the belt: the chip grows out of the entry, and the entry's own mark and name become
-// the chip's heading.
+// The entry never leaves its place and takes no colour, and no card opens (2026-12-08, James: the glass chip it used
+// to open into "doesn't pop out right over where it was … too aggressive … maybe it should just have some text below,
+// and it should slightly enlarge and slow down. Maybe it doesn't need to totally pop out into a chip with colors").
+// That chip is kept: `?chip=glass` draws it (OPEN_AS), with the entry's mark and name rising to be its heading.
 //
 // It only answers a pointer that means it. One that crosses the belt on its way somewhere else, or a page scrolling
 // under a pointer that is standing still, does nothing: the pointer has to stay on the belt for a moment and be
@@ -69,7 +71,13 @@ const PACE = 46;              // px a second
 const CRAWL = 0.13;           // the share of that pace it keeps while an entry is forward
 const EASE_DOWN = 4.2;        // how quickly it slows (1/s)
 const EASE_UP = 2.1;          // and, more gently, picks up again
-const CHIP = 340;             // a chip's width, where there is room for it
+const CHIP = 340;             // a glass chip's width, where there is room for it
+const NOTE = 470;             // the widest a line under an entry runs (two lines for the longest sentence)
+const NOTE_PHONE = 300;
+// how an entry with `say` opens: 'note' (its sentence under it) or, with ?chip=glass, the 'glass' chip it used to be
+const OPEN_AS = (() => {
+  try { return new URLSearchParams(window.location.search).get('chip') === 'glass' ? 'glass' : 'note'; } catch { return 'note'; }
+})();
 const LINGER = 190;           // ms the pointer has to stay on the belt before it answers
 const SLOW = 0.42;            // px per ms: faster than this is a pointer passing through
 const AFTER_SCROLL = 650;     // ms of no scrolling before a pointer the page scrolled under counts as resting
@@ -82,6 +90,9 @@ const CSS = `
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%);
   mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%); }
 .vcred-track { position: absolute; left: 0; bottom: 24px; display: flex; width: max-content; height: 96px; will-change: transform; }
+/* a line of text opens under an entry, so there the window reaches further down */
+.vcred.is-note .vcred-view { top: -8px; bottom: -84px; }
+.vcred.is-note .vcred-track { bottom: 84px; }
 .vcred-set { display: flex; align-items: center; flex: none; }
 /* each entry owns the space half way to its neighbours, so the pointer is always over one of them */
 .vcred-item { position: relative; display: inline-flex; align-items: center; flex: none; height: 100%; padding: 0 34px; margin: 0; border: 0;
@@ -100,13 +111,27 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
 
 /* forward */
 .vcred-item.is-on { color: #fff; z-index: 2; }
-.vcred-item.is-on .vcred-in { transform: scale(1.3); filter: drop-shadow(0 0 16px rgba(var(--c), 0.5)); }
-.vcred-item.is-on .vcred-in svg { fill: rgb(var(--c)); }
-.vcred-item.is-on .vcred-mark { background: rgb(var(--c)); }
+.vcred.is-note .vcred-item.is-on .vcred-in { transform: scale(1.06); }
+.vcred.is-glass .vcred-item.is-on .vcred-in { transform: scale(1.3); filter: drop-shadow(0 0 16px rgba(var(--c), 0.5)); }
+.vcred.is-glass .vcred-item.is-on .vcred-in svg { fill: rgb(var(--c)); }
+.vcred.is-glass .vcred-item.is-on .vcred-mark { background: rgb(var(--c)); }
 .vcred-item.is-on .vcred-go { width: 14px; opacity: 1; margin-left: -3px; }
 .vcred-item:focus-visible .vcred-in { outline: 2px solid rgba(255,255,255,0.7); outline-offset: 8px; border-radius: 6px; }
 /* the rest step back a little while one is forward */
 .vcred.has-on .vcred-item:not(.is-on) { color: rgba(255,255,255,0.3); }
+
+/* an entry that has something to say: the sentence sits under it, plain text, and fades in where the entry stands.
+   --drop: how far under the entry's centre line it starts. It is kept inside the belt's clear middle (--shift).
+   No card: the black behind it is the page's own black, feathered, there only so the hero's dots do not show
+   through the letters. */
+.vcred-note { position: absolute; left: 50%; top: calc(50% + var(--drop, 23px)); width: max-content; max-width: var(--cw, ${NOTE}px); box-sizing: border-box; padding: 0 4px 10px;
+  border-radius: 10px; background: #000; box-shadow: 0 0 10px 8px #000;
+  white-space: normal; text-align: center; text-wrap: balance; font-size: 13.5px; font-weight: 500; line-height: 1.42; letter-spacing: -0.006em;
+  color: rgba(255,255,255,0.64); pointer-events: none; opacity: 0;
+  transform: translateX(calc(-50% + var(--shift, 0px))) translateY(-4px);
+  transition: opacity 0.3s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.vcred-item.is-on .vcred-note { opacity: 1; pointer-events: auto; transform: translateX(calc(-50% + var(--shift, 0px))); transition-delay: 0.04s; }
+.vcred-stat .vcred-note { --drop: 29px; }
 
 /* an entry that opens: the glass grows out of it, and its mark and name rise to be the heading */
 .vcred-glass { position: absolute; left: 50%; bottom: calc(50% - var(--below)); width: var(--cw, ${CHIP}px); box-sizing: border-box;
@@ -121,14 +146,14 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
 .vcred-say { display: block; font-size: 14px; font-weight: 500; line-height: 1.45; letter-spacing: -0.008em; color: rgba(255,255,255,0.8);
   text-wrap: pretty; opacity: 0; transform: translateY(6px); transition: opacity 0.2s ease, transform 0.4s cubic-bezier(0.22,1,0.36,1); }
 .vcred-item.has-say { cursor: pointer; }
-.vcred-item.has-say.is-on .vcred-glass { opacity: 1; pointer-events: auto; transform: translateX(calc(-50% + var(--shift, 0px))) scale(1); }
+.vcred.is-glass .vcred-item.has-say.is-on .vcred-glass { opacity: 1; pointer-events: auto; transform: translateX(calc(-50% + var(--shift, 0px))) scale(1); }
 /* An open chip is solid all over, and the strip above its entry belongs to it too, so the pointer can read it
    without falling through to the entries behind. */
 .vcred-hold { position: absolute; left: 50%; bottom: 100%; width: var(--cw, ${CHIP}px); height: 150px; display: none;
   transform: translateX(calc(-50% + var(--shift, 0px))); }
-.vcred-item.has-say.is-on .vcred-hold { display: block; }
-.vcred-item.has-say.is-on .vcred-say { opacity: 1; transform: none; transition-delay: 0.1s; }
-.vcred-item.has-say.is-on .vcred-in { transform: translate(var(--shift, 0px), var(--ty, -40px)) scale(1.12); filter: none; }
+.vcred.is-glass .vcred-item.has-say.is-on .vcred-hold { display: block; }
+.vcred.is-glass .vcred-item.has-say.is-on .vcred-say { opacity: 1; transform: none; transition-delay: 0.1s; }
+.vcred.is-glass .vcred-item.has-say.is-on .vcred-in { transform: translate(var(--shift, 0px), var(--ty, -40px)) scale(1.12); filter: none; }
 
 .vcred-stat { --head: 74px; }
 .vcred-stat .vcred-in { gap: 12px; text-align: left; }
@@ -156,9 +181,11 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
   .vcred-cap { font-size: 12.5px; }
   .vcred-say { font-size: 13.5px; }
   .vcred-glass { padding-left: 18px; padding-right: 18px; }
+  .vcred-note { font-size: 12.5px; line-height: 1.4; --drop: 20px; }
+  .vcred-stat .vcred-note { --drop: 25px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .vcred-in, .vcred-glass, .vcred-say { transition: none; }
+  .vcred-in, .vcred-glass, .vcred-say, .vcred-note { transition: none; }
 }
 `;
 
@@ -243,9 +270,14 @@ function Item({ item, live, on, onOn, onPoint, onOff, onBlur, onTap }) {
   }
   return (
     <button {...shared} type="button" aria-expanded={on} onClick={(e) => onTap(e.currentTarget)}>
-      <span className="vcred-glass"><span className="vcred-say">{item.say}</span></span>
-      <span className="vcred-hold" aria-hidden="true" />
+      {OPEN_AS === 'glass' ? (
+        <>
+          <span className="vcred-glass"><span className="vcred-say">{item.say}</span></span>
+          <span className="vcred-hold" aria-hidden="true" />
+        </>
+      ) : null}
       {label}
+      {OPEN_AS === 'note' ? <span className="vcred-note">{item.say}</span> : null}
     </button>
   );
 }
@@ -308,21 +340,22 @@ export default function CredBar({ style }) {
     L.raf = requestAnimationFrame(tick);
   };
 
-  // A chip opens where its entry stands, but never into the faded ends of the belt: it is moved sideways to fit, and
-  // told how far its heading has to rise (the chip's own height decides).
+  // An entry's sentence opens where the entry stands, but never into the faded ends of the belt: it is moved sideways
+  // to fit. (A glass chip is also told how far its heading has to rise; the chip's own height decides.)
   const fit = (el) => {
-    const root = rootRef.current, glass = el.querySelector('.vcred-glass');
-    if (!root || !glass) return;
+    const root = rootRef.current, glass = el.querySelector('.vcred-glass'), note = el.querySelector('.vcred-note');
+    if (!root || !(glass || note)) return;
     const r = root.getBoundingClientRect(), b = el.getBoundingClientRect();
     const look = getComputedStyle(root);
     const fade = parseFloat(look.getPropertyValue('--fade')) / 100 || 0.09;
     const below = parseFloat(look.getPropertyValue('--below')) || 62;
     const lo = r.left + r.width * fade + 6, hi = r.right - r.width * fade - 6;
-    const cw = Math.min(CHIP, hi - lo);
+    const cw = Math.min(glass ? CHIP : r.width <= 640 ? NOTE_PHONE : NOTE, hi - lo);
     el.style.setProperty('--cw', `${cw.toFixed(0)}px`);
     const cx = b.left + b.width / 2;
     const shift = Math.min(hi - cw / 2, Math.max(lo + cw / 2, cx)) - cx;
     el.style.setProperty('--shift', `${shift.toFixed(1)}px`);
+    if (!glass) return;
     const head = parseFloat(getComputedStyle(glass).paddingTop) || 56;
     el.style.setProperty('--ty', `${(below + head / 2 + 2 - glass.offsetHeight).toFixed(1)}px`);
   };
@@ -468,7 +501,7 @@ export default function CredBar({ style }) {
 
   const sets = still ? 1 : copies;
   return (
-    <div ref={rootRef} className={`vcred${still ? ' is-still' : ''}${on ? ' has-on' : ''}`} style={style} role="group" aria-label="Where our work runs">
+    <div ref={rootRef} className={`vcred is-${OPEN_AS}${still ? ' is-still' : ''}${on ? ' has-on' : ''}`} style={style} role="group" aria-label="Where our work runs">
       <style>{CSS}</style>
       <div className="vcred-view">
         <div ref={trackRef} className="vcred-track">

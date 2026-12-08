@@ -13,6 +13,12 @@
 //             (Before 2026-12-08 a click sent one wide ring through the dots, then for a day a cross of letters from
 //             the clicked dot; ring() below is the first, kept, not wired.)
 //
+// On a phone both are turned far down (James, 2026-12-08: "there are these logos everywhere, and the animation for
+// tapping around is a little bit much on the mobile interface … more sleek and less obstructive"). The field there is
+// thirteen dots wide, so a run of letters is always beside the words and a ripple covers half the screen. So: one
+// short faint run at a time with a long rest between, none for the first seconds, and a tap is answered by a single
+// small ripple. On a phone no letter ever lands on the logo, the words or the button.
+//
 // Loaded only on a device that takes motion; nothing runs while the hero is off screen.
 import { MARK_LETTERS } from './wordmark.js';
 
@@ -32,8 +38,10 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return { ripple() {}, destroy() {} };
   const glyphs = MARK_LETTERS.map((l) => ({ path: new Path2D(l.d), centre: l.centre, rgb: lighten(l.rgb, 0.38).join(',') }));
-  const maxDrops = phone ? 2 : 6;
-  const hops = phone ? 2 : 3;    // ripples a click sets off
+  const maxDrops = phone ? 1 : 6;
+  const hops = phone ? 1 : 3;    // ripples a click sets off
+  const sparkLife = phone ? 1.35 : SPARK_LIFE;
+  const trickleGain = phone ? 0.55 : 1;
 
   let W = 0, H = 0, dpr = 1, x0 = 0, cols = 0, rows = 0, zones = [];
   function measureZones() {
@@ -65,7 +73,7 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
   const quietAt = (x, y) => zones.some((z) => x > z[0] && x < z[2] && y > z[1] && y < z[3]);
 
   // ── state ────────────────────────────────────────────────────────────────────────────────────────────────────────
-  let t = 0, nextDrop = 1.8, nextZones = 2, dirty = false;
+  let t = 0, nextDrop = phone ? 6 : 1.8, nextZones = 2, dirty = false;
   const drops = [];        // { col, row, left, every, due, li }
   const cells = [];        // { x, y, born, li, gain }
   const rings = [];        // { x, y, born, reach, takes }
@@ -79,7 +87,8 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
       if (drops.some((d) => Math.abs(d.col - col) < 3)) continue;
       const row = Math.floor(Math.random() * rows * 0.62);
       if (field(x0 + col * CELL, TOP + row * CELL) < 0.12) continue;
-      drops.push({ col, row, left: 6 + Math.floor(Math.random() * 8), every: 0.085 + Math.random() * 0.05, due: t, li: Math.floor(Math.random() * 4) });
+      const left = phone ? 4 + Math.floor(Math.random() * 3) : 6 + Math.floor(Math.random() * 8);
+      drops.push({ col, row, left, every: 0.085 + Math.random() * 0.05, due: t, li: Math.floor(Math.random() * 4) });
       return;
     }
   }
@@ -91,13 +100,14 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
     let at = t + 0.14, dir = Math.random() * TAU;
     for (let h = 0; h < hops; h += 1) {
       // the first opens beside the click, never on it; each of the others skips on from the one before
-      const far = h === 0 ? 0.9 + Math.random() * 1.1 : 2.7 + Math.random() * 2.1;
+      const far = h === 0 ? (phone ? 0.7 + Math.random() * 0.7 : 0.9 + Math.random() * 1.1) : 2.7 + Math.random() * 2.1;
       if (h > 0) dir += (Math.random() - 0.5) * 1.9;
       let nc = c + Math.cos(dir) * far, nr = r + Math.sin(dir) * far;
       if (nc < 1 || nc > cols - 2) { dir = Math.PI - dir; nc = c + Math.cos(dir) * far; }
       if (nr < 1 || nr > rows - 2) { dir = -dir; nr = r + Math.sin(dir) * far; }
       c = clamp(nc, 0, cols - 1); r = clamp(nr, 0, rows - 1);
-      bloom(Math.round(c), Math.round(r), at, h === 0 ? 2.7 : 2.2 - 0.3 * (h - 1), 1 - 0.2 * h, (h + 1) % 4);
+      if (phone) bloom(Math.round(c), Math.round(r), at, 1.5, 0.62, Math.floor(Math.random() * 4));
+      else bloom(Math.round(c), Math.round(r), at, h === 0 ? 2.7 : 2.2 - 0.3 * (h - 1), 1 - 0.2 * h, (h + 1) % 4);
       at += 0.36 + Math.random() * 0.24;
     }
     wake();
@@ -115,6 +125,7 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
         // not every dot answers, and fewer the further out: each ripple is its own shape
         if (d > 0 && Math.random() < 0.22 + 0.5 * (d / R)) continue;
         const px = x0 + c * CELL, py = TOP + r * CELL;
+        if (phone && quietAt(px, py)) continue;
         sparks.push({ x: px, y: py, born: at + d * WAVE + Math.random() * 0.07, li: (((li0 + dc + 2 * dr) % 4) + 4) % 4,
           gain: gain * (1 - d / (R + 1.7)) ** 0.85 * (quietAt(px, py) ? 0.42 : 1) });
       }
@@ -131,20 +142,21 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
   function advance(dt) {
     t += dt;
     if (t >= nextZones) { nextZones = t + 2; measureZones(); }
-    if (t >= nextDrop) { nextDrop = t + 0.45 + Math.random() * 0.6; spawn(); }
+    if (t >= nextDrop) { nextDrop = t + (phone ? 3 + Math.random() * 2.5 : 0.45 + Math.random() * 0.6); spawn(); }
     for (let i = drops.length - 1; i >= 0; i -= 1) {
       const d = drops[i];
       while (t >= d.due && d.left > 0) {
         const x = x0 + d.col * CELL, y = TOP + d.row * CELL;
         const f = field(x, y);
-        if (d.row < rows && f > 0.06) cells.push({ x, y, born: d.due, li: d.li, gain: clamp(f * 1.5, 0, 1) * (quietAt(x, y) ? 0.16 : 1) });
+        const quiet = quietAt(x, y);
+        if (d.row < rows && f > 0.06 && !(phone && quiet)) cells.push({ x, y, born: d.due, li: d.li, gain: clamp(f * 1.5, 0, 1) * (quiet ? 0.16 : 1) * trickleGain });
         d.row += 1; d.li = (d.li + 1) % 4; d.left -= 1; d.due += d.every;
       }
       if (d.left <= 0 || d.row >= rows) drops.splice(i, 1);
     }
     while (cells.length && t - cells[0].born > LIFE) cells.shift();
     for (let i = rings.length - 1; i >= 0; i -= 1) if (t - rings[i].born > rings[i].takes) rings.splice(i, 1);
-    if (sparks.length) sparks = sparks.filter((sp) => t - sp.born < SPARK_LIFE);
+    if (sparks.length) sparks = sparks.filter((sp) => t - sp.born < sparkLife);
     if (blooms.length) blooms = blooms.filter((b) => t - b.born < BLOOM_LIFE);
   }
 
@@ -225,10 +237,10 @@ export function createHeroFx(canvas, root, { phone = false } = {}) {
     for (const sp of sparks) {
       const age = t - sp.born;
       if (age < 0) continue;
-      const k = 1 - age / SPARK_LIFE;
+      const k = 1 - age / sparkLife;
       if (k <= 0) continue;
       // it stays lit for the first part of its life, then goes
-      const u = clamp((age / SPARK_LIFE - 0.38) / 0.62, 0, 1);
+      const u = clamp((age / sparkLife - 0.38) / 0.62, 0, 1);
       const a = sp.gain * Math.min(1, age / 0.09) * (1 - u * u * (3 - 2 * u));
       const g = glyphs[sp.li];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
