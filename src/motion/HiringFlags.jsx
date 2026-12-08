@@ -61,8 +61,12 @@ const CSS = `
 .vflag svg { display: block; width: 100%; height: 100%; }
 .vflag::after { content: ''; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
   background: linear-gradient(160deg, rgba(255,255,255,0.34), rgba(255,255,255,0) 45%, rgba(0,0,0,0.22)); }
-.vflags:hover .vflag { margin-left: 0.12em; }
-.vflags:hover .vflag:first-child { margin-left: 0; }
+/* Under a mouse the row opens out a little. Never under a finger: a tap is a hover that stays, the wider row no
+   longer fitted beside "Hiring globally." on a phone, and the words dropped to the next line (2026-12-08). */
+@media (hover: hover) and (pointer: fine) and (min-width: 700px) {
+  .vflags:hover .vflag { margin-left: 0.12em; }
+  .vflags:hover .vflag:first-child { margin-left: 0; }
+}
 .vflags.is-wait .vflag { animation: none; opacity: 0; }
 @keyframes vflagIn { from { opacity: 0; transform: translateY(0.35em) scale(0.6); } to { opacity: 1; transform: none; } }
 @keyframes vflagInSoft { from { opacity: 0; transform: translateY(0.2em) scale(0.9); } to { opacity: 1; transform: none; } }

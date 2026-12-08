@@ -22,6 +22,13 @@
 // a visitor leaving, so the chip stays open and rides along until the pointer really moves off it, or it reaches
 // the end of the belt. A click on a chip that has been open a moment closes it (until the pointer comes back).
 //
+// The belt can be taken in hand (2026-12-08, James: "scroll and spin the belt with my cursor to make it go a little
+// quicker … have some fun with it without messing up the smoothness"). Press on it and pull sideways and it follows
+// the pointer; let go while moving and it keeps the speed it was thrown with, then eases back to its walking pace
+// (either direction). A sideways scroll over it (a trackpad's two fingers, or shift and the wheel) turns it too.
+// An up-and-down scroll is the page's and is never taken. A pull is not a click: nothing opens and no link is
+// followed, and afterwards the belt answers the pointer again only once it has really moved.
+//
 // To change what a chip says, edit `say`. To make an entry a link instead, give it `href` (and `handle`, for screen
 // readers) and remove `say`.
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -81,6 +88,12 @@ const OPEN_AS = (() => {
 const LINGER = 190;           // ms the pointer has to stay on the belt before it answers
 const SLOW = 0.42;            // px per ms: faster than this is a pointer passing through
 const AFTER_SCROLL = 650;     // ms of no scrolling before a pointer the page scrolled under counts as resting
+const PULL = 6;               // px sideways before a press on the belt is a pull, not a click
+const THROW_EASE = 1.5;       // how quickly a thrown belt comes back to its pace (1/s): slower than EASE_DOWN, so it coasts
+const THROW_MAX = 3400;       // px a second: the fastest a throw is allowed to be
+const WHEEL_EASE = 15;        // a wheel's turn is paid out over a few frames (1/s), so a notched wheel is as smooth as a trackpad
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const LAPS = 20;              // laps of headroom the belt keeps behind it
 
 const CSS = `
 /* --below: a chip's foot sits this far under the belt's centre line */
@@ -98,11 +111,15 @@ const CSS = `
 .vcred-item { position: relative; display: inline-flex; align-items: center; flex: none; height: 100%; padding: 0 34px; margin: 0; border: 0;
   background: none; appearance: none; -webkit-appearance: none; pointer-events: auto; color: rgba(255,255,255,0.52);
   font-family: 'Switzer', 'Inter', system-ui, sans-serif; font-size: 17px; font-weight: 600; letter-spacing: -0.02em;
-  text-decoration: none; white-space: nowrap; user-select: none; -webkit-user-select: none; cursor: default;
+  text-decoration: none; white-space: nowrap; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; cursor: default;
   outline: none; transition: color 0.25s ease; }
+/* a moving belt can be pulled along: sideways is the belt's, up and down stays the page's */
+.vcred:not(.is-still) .vcred-item { touch-action: pan-y; }
+.vcred:not(.is-still) button.vcred-item, .vcred:not(.is-still) button.vcred-item.has-say { cursor: grab; }
+.vcred.is-drag .vcred-item, .vcred.is-drag button.vcred-item.has-say { cursor: grabbing; }
 a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
 .vcred-in { position: relative; display: inline-flex; align-items: center; gap: 10px; transform-origin: 50% 55%; will-change: transform;
-  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease; }
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), filter 0.3s ease, opacity 0.25s ease; }
 .vcred-in svg { width: 22px; height: 22px; flex: none; fill: currentColor; display: block; transition: fill 0.25s ease; }
 .vcred-mark { width: 24px; height: 24px; flex: none; display: block; background: currentColor; transition: background 0.25s ease;
   -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat; }
@@ -117,8 +134,9 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
 .vcred.is-glass .vcred-item.is-on .vcred-mark { background: rgb(var(--c)); }
 .vcred-item.is-on .vcred-go { width: 14px; opacity: 1; margin-left: -3px; }
 .vcred-item:focus-visible .vcred-in { outline: 2px solid rgba(255,255,255,0.7); outline-offset: 8px; border-radius: 6px; }
-/* the rest step back a little while one is forward */
-.vcred.has-on .vcred-item:not(.is-on) { color: rgba(255,255,255,0.3); }
+/* the rest step back a little while one is forward. By opacity, on the layer each entry already has: changing every
+   entry's colour repainted the whole belt for a quarter of a second, which a phone felt as a late answer to a tap. */
+.vcred.has-on .vcred-item:not(.is-on) .vcred-in { opacity: 0.56; }
 
 /* an entry that has something to say: the sentence sits under it, plain text, and fades in where the entry stands.
    --drop: how far under the entry's centre line it starts. It is kept inside the belt's clear middle (--shift).
@@ -127,7 +145,7 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
 .vcred-note { position: absolute; left: 50%; top: calc(50% + var(--drop, 23px)); width: max-content; max-width: var(--cw, ${NOTE}px); box-sizing: border-box; padding: 0 4px 10px;
   border-radius: 10px; background: #000; box-shadow: 0 0 10px 8px #000;
   white-space: normal; text-align: center; text-wrap: balance; font-size: 13.5px; font-weight: 500; line-height: 1.42; letter-spacing: -0.006em;
-  color: rgba(255,255,255,0.64); pointer-events: none; opacity: 0;
+  color: rgba(255,255,255,0.64); pointer-events: none; opacity: 0; will-change: opacity, transform;
   transform: translateX(calc(-50% + var(--shift, 0px))) translateY(-4px);
   transition: opacity 0.3s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
 .vcred-item.is-on .vcred-note { opacity: 1; pointer-events: auto; transform: translateX(calc(-50% + var(--shift, 0px))); transition-delay: 0.04s; }
@@ -160,10 +178,8 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
 .vcred-fig { font-family: 'Instrument Serif', 'Times New Roman', serif; font-style: italic; font-weight: 400; font-size: 34px;
   line-height: 1; letter-spacing: -0.01em; color: #fff; }
 .vcred-item:not(.is-on) .vcred-fig { color: rgba(255,255,255,0.92); }
-.vcred.has-on .vcred-item:not(.is-on) .vcred-fig { color: rgba(255,255,255,0.4); }
 .vcred-cap { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; font-weight: 500; letter-spacing: -0.005em; line-height: 1;
   color: rgba(255,255,255,0.72); transition: color 0.25s ease; }
-.vcred.has-on .vcred-item:not(.is-on) .vcred-cap { color: rgba(255,255,255,0.3); }
 .vcred-when { font-size: 12px; font-weight: 500; letter-spacing: -0.005em; color: rgba(255,255,255,0.42); }
 .vcred-in svg.vcred-team { width: 26px; height: 26px; margin-right: -2px; }
 
@@ -181,7 +197,9 @@ a.vcred-item { color: rgba(255,255,255,0.74); cursor: pointer; }
   .vcred-cap { font-size: 12.5px; }
   .vcred-say { font-size: 13.5px; }
   .vcred-glass { padding-left: 18px; padding-right: 18px; }
-  .vcred-note { font-size: 12.5px; line-height: 1.4; --drop: 20px; }
+  .vcred-note { font-size: 12.5px; line-height: 1.4; --drop: 20px; transition-duration: 0.2s, 0.3s; }
+  .vcred-item.is-on .vcred-note { transition-delay: 0s; }
+  .vcred-in { transition-duration: 0.3s, 0.3s, 0.2s; }
   .vcred-stat .vcred-note { --drop: 25px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -233,7 +251,7 @@ function TeamGlyph() {
   );
 }
 
-function Item({ item, live, on, onOn, onPoint, onOff, onBlur, onTap }) {
+function Item({ item, k, live, on, onOn, onPoint, onOff, onBlur, onTap }) {
   const stat = item.kind === 'stat';
   const label = stat ? (
     <span className="vcred-in">
@@ -255,6 +273,8 @@ function Item({ item, live, on, onOn, onPoint, onOff, onBlur, onTap }) {
     className: `vcred-item${stat ? ' vcred-stat' : ''}${item.say ? ' has-say' : ''}${on ? ' is-on' : ''}`,
     style: { '--c': item.rgb },
     tabIndex: live ? 0 : -1,
+    draggable: false,
+    'data-k': k,
     onPointerEnter: (e) => { if (e.pointerType !== 'touch') onPoint(e.currentTarget, e); },
     onPointerMove: (e) => { if (e.pointerType !== 'touch') onPoint(e.currentTarget, e); },
     onPointerLeave: (e) => { if (e.pointerType !== 'touch') onOff(e); },
@@ -292,7 +312,8 @@ export default function CredBar({ style }) {
   const [on, setOn] = useState(null);             // 'set:id' of the entry that is forward
   const live = useRef({ anim: null, rate: 1, want: 1, raf: 0, last: 0, off: 0, touch: false, on: null, el: null,
     since: 0, wait: 0, cand: null, x: 0, y: 0, at: 0, speed: 0, scrolled: -1e9, gx: -1, gy: -1, movedAt: 0,
-    px: -1, py: -1, kb: null, shut: null, openedAt: 0, openY: 0, follow: 0, going: false });
+    px: -1, py: -1, kb: null, shut: null, openedAt: 0, openY: 0, follow: 0, going: false,
+    dur: 0, press: null, drag: false, dragged: false, thrown: false, push: 0, lifted: 0 });
 
   // the belt: one set's width, as many copies as cover the bar twice, one animation the length of a set
   useLayoutEffect(() => {
@@ -308,13 +329,15 @@ export default function CredBar({ style }) {
       if (Math.abs(w - width) < 0.5 && L.anim) return;
       const at = L.anim && width ? ((L.anim.currentTime || 0) % (width / PACE * 1000)) / (width / PACE * 1000) : 0;
       width = w;
+      L.dur = (w / PACE) * 1000;
       L.anim?.cancel();
       if (!track.animate) return;
       L.anim = track.animate(
         [{ transform: 'translate3d(0,0,0)' }, { transform: `translate3d(${-w}px,0,0)` }],
         { duration: (w / PACE) * 1000, iterations: Infinity, easing: 'linear' },
       );
-      L.anim.currentTime = at * (w / PACE) * 1000;
+      // it starts some laps in, so it has room to be turned backwards (an animation running backwards ends at 0)
+      L.anim.currentTime = (at + LAPS) * L.dur;
       L.anim.playbackRate = L.rate;
     };
     const ro = new ResizeObserver(build);
@@ -324,6 +347,14 @@ export default function CredBar({ style }) {
     return () => { ro.disconnect(); L.anim?.cancel(); L.anim = null; cancelAnimationFrame(L.raf); L.raf = 0; clearTimeout(L.off); clearInterval(L.follow); L.follow = 0; };
   }, [still]);
 
+  // move the belt by hand: px to the left (negative: to the right)
+  const shiftBy = (px) => {
+    const L = live.current, a = L.anim;
+    if (!a || !L.dur) return;
+    let at = (Number(a.currentTime) || 0) + (px / PACE) * 1000;
+    if (at < L.dur) at += L.dur * LAPS;
+    a.currentTime = at;
+  };
   // the belt's pace eases; it never snaps to a stop or a start
   const run = () => {
     const L = live.current;
@@ -332,10 +363,22 @@ export default function CredBar({ style }) {
       L.raf = 0;
       const dt = Math.min(0.05, (now - (L.last || now)) / 1000);
       L.last = now;
-      L.rate += (L.want - L.rate) * (1 - Math.exp(-dt * (L.want < L.rate ? EASE_DOWN : EASE_UP)));
-      if (Math.abs(L.want - L.rate) < 0.004) L.rate = L.want;
-      if (L.anim) L.anim.playbackRate = L.rate;
-      if (L.rate !== L.want) L.raf = requestAnimationFrame(tick); else L.last = 0;
+      if (!L.drag) {
+        const ease = L.thrown ? THROW_EASE : L.want < L.rate ? EASE_DOWN : EASE_UP;
+        L.rate += (L.want - L.rate) * (1 - Math.exp(-dt * ease));
+        if (Math.abs(L.want - L.rate) < 0.004) L.rate = L.want;
+        if (L.thrown && Math.abs(L.want - L.rate) < 0.3) L.thrown = false;
+        if (L.anim) {
+          L.anim.playbackRate = L.rate;
+          if (L.rate < 0 && L.dur && (Number(L.anim.currentTime) || 0) < L.dur) L.anim.currentTime = (Number(L.anim.currentTime) || 0) + L.dur * LAPS;
+        }
+      }
+      if (L.push) {
+        const step = Math.abs(L.push) < 0.6 ? L.push : L.push * (1 - Math.exp(-dt * WHEEL_EASE));
+        L.push -= step;
+        shiftBy(step);
+      }
+      if (L.push || (!L.drag && L.rate !== L.want)) L.raf = requestAnimationFrame(tick); else L.last = 0;
     };
     L.raf = requestAnimationFrame(tick);
   };
@@ -351,10 +394,13 @@ export default function CredBar({ style }) {
     const below = parseFloat(look.getPropertyValue('--below')) || 62;
     const lo = r.left + r.width * fade + 6, hi = r.right - r.width * fade - 6;
     const cw = Math.min(glass ? CHIP : r.width <= 640 ? NOTE_PHONE : NOTE, hi - lo);
-    el.style.setProperty('--cw', `${cw.toFixed(0)}px`);
+    const put = (name, value) => { if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value); };
+    put('--cw', `${cw.toFixed(0)}px`);
     const cx = b.left + b.width / 2;
-    const shift = Math.min(hi - cw / 2, Math.max(lo + cw / 2, cx)) - cx;
-    el.style.setProperty('--shift', `${shift.toFixed(1)}px`);
+    // the sentence is as wide as its words, which can be less than the room it is allowed
+    const half = (note ? Math.min(cw, note.offsetWidth || cw) : cw) / 2;
+    const shift = Math.min(hi - half, Math.max(lo + half, cx)) - cx;
+    put('--shift', `${shift.toFixed(1)}px`);
     if (!glass) return;
     const head = parseFloat(getComputedStyle(glass).paddingTop) || 56;
     el.style.setProperty('--ty', `${(below + head / 2 + 2 - glass.offsetHeight).toFixed(1)}px`);
@@ -402,7 +448,7 @@ export default function CredBar({ style }) {
   // The pointer is on an entry. Is it resting there, or passing through?
   const point = (el, key, e) => {
     const L = live.current;
-    if (L.touch) return;
+    if (L.touch || L.drag) return;
     const moved = e.clientX !== L.px || e.clientY !== L.py;
     L.px = e.clientX; L.py = e.clientY;
     if (L.shut === key) return;                                   // just closed with a click: wait for the pointer to go and come back
@@ -450,6 +496,7 @@ export default function CredBar({ style }) {
   // on a phone a tap opens a chip and a second tap, or a tap anywhere else, closes it
   const tap = (el, key) => {
     const L = live.current;
+    if (L.touch && performance.now() - L.lifted < 700) return;      // the lift already answered this tap (see drop)
     if (!L.touch) {
       // a click opens at once; a click on a chip that has been open a moment closes it, and it stays closed until
       // the pointer has gone and come back (or it would open again under the pointer)
@@ -467,9 +514,87 @@ export default function CredBar({ style }) {
   };
   useEffect(() => {
     const L = live.current;
+    const root = rootRef.current;
     const onDown = (e) => {
       L.touch = e.pointerType === 'touch';
       if (L.touch && L.on && !e.target.closest?.('.vcred-item')) close();
+      // a press on the moving belt may become a pull
+      L.dragged = false; L.press = null;
+      if (still || !L.anim || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      if (root && root.contains(e.target) && e.target.closest?.('.vcred-item')) {
+        L.press = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.clientX, el: e.target.closest('.vcred-item'), down: performance.now(),
+          trail: [[performance.now(), e.clientX]] };
+      }
+    };
+    const pull = (e) => {
+      const P = L.press;
+      if (!P || e.pointerId !== P.id) return;
+      if (!L.drag) {
+        const dx = e.clientX - P.x, dy = e.clientY - P.y;
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { L.press = null; return; }     // going up or down: the page's
+        if (Math.abs(dx) < PULL || Math.abs(dx) < Math.abs(dy)) return;
+        L.drag = true; L.dragged = true; L.thrown = false; L.push = 0;
+        if (L.on) shut();
+        leave();
+        L.rate = 0;
+        if (L.anim) L.anim.playbackRate = 0;
+        root?.classList.add('is-drag');
+        P.at = e.clientX;
+      }
+      shiftBy(P.at - e.clientX);
+      P.at = e.clientX;
+      const now = performance.now();
+      P.trail.push([now, e.clientX]);
+      while (P.trail.length > 2 && now - P.trail[0][0] > 110) P.trail.shift();
+    };
+    const drop = (e, thrown) => {
+      const P = L.press;
+      if (!P || (e && e.pointerId !== P.id)) return;
+      L.press = null;
+      if (!L.drag) {
+        // A finger that came down on an entry and lifted where it landed: that is the tap. It is answered now. The
+        // click the browser sends afterwards can arrive late on a phone, and that wait read as lag (2026-12-08).
+        if (thrown && L.touch && e && P.el?.tagName === 'BUTTON' && P.el.dataset.k && performance.now() - P.down < 600
+          && Math.hypot(e.clientX - P.x, e.clientY - P.y) < 10) {
+          const key = P.el.dataset.k;
+          if (L.on === key) close(); else open(P.el, key);
+          L.lifted = performance.now();
+        }
+        return;
+      }
+      L.drag = false;
+      root?.classList.remove('is-drag');
+      const now = performance.now(), a = P.trail[0], b = P.trail[P.trail.length - 1];
+      // the speed it was moving at when let go; a pointer that had stopped first throws nothing
+      const v = thrown && now - b[0] < 90 && b[0] - a[0] > 12 ? ((b[1] - a[1]) / (b[0] - a[0])) * 1000 : 0;
+      L.rate = clamp(-v, -THROW_MAX, THROW_MAX) / PACE;
+      L.thrown = Math.abs(L.rate - 1) > 1;
+      L.want = 1;
+      L.scrolled = now;                      // the belt answers a pointer again once it has really moved
+      if (L.anim) L.anim.playbackRate = L.rate;
+      run();
+    };
+    const onUp = (e) => drop(e, true);
+    const onCancel = (e) => drop(e, false);
+    // what ends a pull is not a click: nothing opens, no link is followed
+    const onClickCapture = (e) => {
+      if (!L.dragged) return;
+      L.dragged = false;
+      e.preventDefault(); e.stopPropagation();
+    };
+    const onDragStart = (e) => e.preventDefault();
+    // a sideways scroll over the belt turns it; an up-and-down one is the page's and is left alone
+    const onWheel = (e) => {
+      if (still || !L.anim || L.drag) return;
+      const unit = e.deltaMode === 1 ? 32 : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      if (Math.abs(dx) < 1 || Math.abs(dx) <= Math.abs(dy)) return;
+      e.preventDefault();
+      if (L.on) shut();
+      leave();
+      L.scrolled = performance.now();
+      L.push = clamp(L.push + dx, -1800, 1800);
+      run();
     };
     // a page that scrolls is a visitor going somewhere else: let go, and wait before answering again
     const onScroll = () => {
@@ -478,6 +603,7 @@ export default function CredBar({ style }) {
       if (L.on && !L.touch && L.kb !== L.on && Math.abs(window.scrollY - L.openY) > 40) { close(); leave(); }
     };
     const onMove = (e) => {
+      pull(e);
       if (e.clientX === L.gx && e.clientY === L.gy) return;
       L.gx = e.clientX; L.gy = e.clientY; L.movedAt = performance.now();
       // a real move that is on no entry at all: the visitor has left the chip (its entry may have slid away
@@ -490,7 +616,17 @@ export default function CredBar({ style }) {
     window.addEventListener('pointerdown', onDown, { passive: true, capture: true });
     window.addEventListener('pointermove', onMove, { passive: true, capture: true });
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pointerup', onUp, { passive: true, capture: true });
+    window.addEventListener('pointercancel', onCancel, { passive: true, capture: true });
+    root?.addEventListener('click', onClickCapture, true);
+    root?.addEventListener('dragstart', onDragStart);
+    root?.addEventListener('wheel', onWheel, { passive: false });
     return () => {
+      window.removeEventListener('pointerup', onUp, { capture: true });
+      window.removeEventListener('pointercancel', onCancel, { capture: true });
+      root?.removeEventListener('click', onClickCapture, true);
+      root?.removeEventListener('dragstart', onDragStart);
+      root?.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointerdown', onDown, { capture: true });
       window.removeEventListener('pointermove', onMove, { capture: true });
       window.removeEventListener('scroll', onScroll);
@@ -513,6 +649,7 @@ export default function CredBar({ style }) {
                   <Item
                     key={item.id}
                     item={item}
+                    k={key}
                     live={n === 0}
                     on={on === key}
                     onOn={(el) => { if (!live.current.touch) { live.current.kb = key; open(el, key); } }}
