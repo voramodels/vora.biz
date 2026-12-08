@@ -11,7 +11,7 @@ const LOCAL_TITLES = { 1: "Velocity Editor", 8: "Marketing Team Lead", 3: "AI To
 
 // Dev-only stand-in for the Vercel function api/ashby-apply.js, so the
 // local board can complete an application against the local portal
-// (wrangler pages dev on VITE_VORA_API) and hand off to Stage 2 for real.
+// (wrangler pages dev on VITE_VORA_API) and hand off to the Eye test (or Stage 2) for real.
 // Same contract as the real function: the portal record is the hard gate,
 // the response carries candidateId + assessmentToken. `apply: "serve"`
 // keeps it out of every build; nothing here ships.
@@ -46,6 +46,7 @@ function localApplyStandIn() {
           attachments: Array.isArray(body.attachments) ? body.attachments : [],
           answers, source: body.source || "", referredBy: null,
           assessmentKey: body.assessmentKey || "",
+          test: body.test === "eye" ? "eye" : "",
           intake: body.intake || "", jobSlug: body.jobSlug || "", listingId: body.listingId || "",
           listingLabel: body.listingLabel || "", accountName: body.accountName || "", listingUrl: body.listingUrl || "",
           submittedAt: new Date().toISOString(),
@@ -69,6 +70,8 @@ function localApplyStandIn() {
             jobId: body.jobId ?? null,
             assessmentToken: d.assessmentToken || "",
             assessmentStatus: d.assessmentStatus || "",
+            eyeUrl: d.eyeUrl || "",
+            eyeStatus: d.eyeStatus || "",
           }));
         } catch (err) {
           res.statusCode = 502;

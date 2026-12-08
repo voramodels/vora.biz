@@ -27,6 +27,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { waitUntil } from "@vercel/functions";
 
 const truthy = (s) => typeof s === "string" && s.trim().length > 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,6 +119,9 @@ export default async function handler(req, res) {
   const assessmentKey = /^[a-z0-9][a-z0-9-]{2,39}$/.test(String(body.assessmentKey || ""))
     ? String(body.assessmentKey)
     : "";
+  // Velocity Editor / Marketing Team Lead on vora.biz: the portal makes the
+  // applicant's own Eye test link (it checks the role itself).
+  const test = body.test === "eye" ? "eye" : "";
   // Listing attribution from the /apply funnel (job-board links). Passed
   // through length-capped; the portal sanitizes and stamps first-touch.
   const capped = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
@@ -174,6 +178,7 @@ export default async function handler(req, res) {
     attachments: Array.isArray(body.attachments) ? body.attachments : [],
     answers, source, referredBy: referralPayload || null,
     assessmentKey,
+    test,
     ...listing,
     submittedAt: new Date().toISOString(),
   };
@@ -181,6 +186,8 @@ export default async function handler(req, res) {
   let candidateId = mintedId;
   let assessmentToken = "";
   let assessmentStatus = "";
+  let eyeUrl = "";
+  let eyeStatus = "";
   let portalOk = false;
   let lastErr = "";
   for (let attempt = 0; attempt < 3 && !portalOk; attempt += 1) {
@@ -196,6 +203,8 @@ export default async function handler(req, res) {
         if (d && d.candidateId) candidateId = String(d.candidateId);
         if (d && d.assessmentToken) assessmentToken = String(d.assessmentToken).slice(0, 80);
         if (d && d.assessmentStatus) assessmentStatus = String(d.assessmentStatus).slice(0, 32);
+        if (d && d.eyeUrl) eyeUrl = String(d.eyeUrl).slice(0, 300);
+        if (d && d.eyeStatus) eyeStatus = String(d.eyeStatus).slice(0, 32);
         portalOk = true;
       } else {
         lastErr = `record-http-${r.status}`;
@@ -212,18 +221,16 @@ export default async function handler(req, res) {
 
   const reviewUrl = `${PORTAL_BASE}/api/vora/review/${candidateId}`;
 
-  // ── BEST-EFFORT: mirror to Ashby. Skipped entirely without a key, and every
-  // step is wrapped — nothing here can affect the 200 the applicant gets. ──
+  // ── BEST-EFFORT: mirror to Ashby, BEHIND the answer. It is ten or more calls
+  // one after the other, and the applicant was waiting for all of them
+  // (2026-12-08). Skipped entirely without a key; nothing here can affect the
+  // 200 the applicant gets. ──
   const apiKey = process.env.ASHBY_API_KEY;
-  let ashbyCandidateId = null;
-  let ashbyApplicationId = null;
   if (apiKey && process.env.ASHBY_MIRROR !== "off") {
-    try {
-      await mirrorToAshby(apiKey, { body, tier, country, salaryShown, source, referralPayload, resolvedJob, reviewUrl, answers })
-        .then((r) => { ashbyCandidateId = r.candidateId; ashbyApplicationId = r.applicationId; });
-    } catch (err) {
-      console.warn("apply: Ashby mirror failed (non-fatal)", String(err?.message || err).slice(0, 200));
-    }
+    waitUntil(
+      mirrorToAshby(apiKey, { body, tier, country, salaryShown, source, referralPayload, resolvedJob, reviewUrl, answers })
+        .catch((err) => console.warn("apply: Ashby mirror failed (non-fatal)", String(err?.message || err).slice(0, 200))),
+    );
   }
 
   return res.status(200).json({
@@ -239,7 +246,10 @@ export default async function handler(req, res) {
     // candidate already completed it (assessmentStatus === "submitted").
     assessmentToken,
     assessmentStatus,
-    ashby: ashbyCandidateId ? { candidateId: ashbyCandidateId, applicationId: ashbyApplicationId } : null,
+    // The Eye test: their own link, or "" with eyeStatus "submitted" when they
+    // have already taken it.
+    eyeUrl,
+    eyeStatus,
   });
 }
 

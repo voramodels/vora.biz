@@ -3629,8 +3629,8 @@ function ApplyForm({ job, tier, geo, salaryShown, funnel = null, embedded = fals
   // Stage 2 handoff from the apply response — see stage2FromResponse().
   const [stage2, setStage2] = useState(null);
   // vora.biz roles with an assessment run the two-agent Stage 1 overlay from
-  // the moment Apply is pressed; when it ends without a Stage 2 token
-  // (already completed, or none issued) the applicant dismisses it here.
+  // the moment Apply is pressed; it opens the Eye test. Someone who has
+  // already taken it dismisses it here.
   const [stage1Done, setStage1Done] = useState(false);
   const stage1Eligible = !funnel && !!(job.assessment && stage2Ready(job.assessment));
   // Submit-time progress so candidates can SEE the upload happening.
@@ -4009,8 +4009,11 @@ function ApplyForm({ job, tier, geo, salaryShown, funnel = null, embedded = fals
       attachments,
       source: campaignSource,
       referralToken,
-      // Roles with a Stage 2 assessment get a per-candidate token back.
-      assessmentKey: job.assessment && job.assessment.key ? job.assessment.key : "",
+      // Assessment roles get their own Eye test link back; through the
+      // job-board funnel, a Stage 2 token.
+      ...(stage1Eligible
+        ? { test: "eye" }
+        : { assessmentKey: job.assessment && job.assessment.key ? job.assessment.key : "" }),
       // Job-board funnel: which door + which ad. Overrides `source` above.
       ...(funnel ? {
         intake: "funnel",
@@ -4030,7 +4033,7 @@ function ApplyForm({ job, tier, geo, salaryShown, funnel = null, embedded = fals
 
       if (resp.ok && data?.ok) {
         setStatus("ok");
-        setStage2(stage2FromResponse(job, data));
+        setStage2(stage1Eligible ? eyeTestFromResponse(data) : stage2FromResponse(job, data));
         setProgress((p) => ({ ...p, phase: "ok", overallPct: 100 }));
         trackLead({
           role: job.title,
@@ -4852,8 +4855,8 @@ function ApplyForm({ job, tier, geo, salaryShown, funnel = null, embedded = fals
         </p>
       )}
 
-      {/* Stage 2 roles: the received line is replaced by the Stage 1
-          processing panel, which hands off to /stage-2/<token>. */}
+      {/* Assessment roles: the received line is replaced by the Stage 1
+          processing panel, which opens the Eye test. */}
       {/* Job-board funnel: the four-word scan covers the page from the
           moment they hit Apply and opens the assessment on its own. */}
       {funnel && (submitting || submitted) && (
@@ -7641,11 +7644,14 @@ function NsfwApplicationView() {
 /* ═══════════ STAGE 2 ASSESSMENT ═══════════
    Velocity Editor + Marketing Team Lead applications don't end at
    "Application received". Once the submit lands, Stage1Processing runs a
-   12–18s two-agent read of what they just sent and clears them for Stage
-   2 — every applicant to these roles is cleared; this is the funnel's
-   second step, not a filter, and nothing here fabricates a score. Then
-   Stage2View (/stage-2/<token>) is the assessment itself: a word from the
-   team, one viral clip, two questions.
+   short two-agent read of what they just sent and clears them for Stage
+   2, the Eye test on the portal (eyeTestFromResponse) — every applicant to
+   these roles is cleared; this is the funnel's second step, not a filter,
+   and nothing here fabricates a score.
+
+   Stage2View (/stage-2/<token>) is the assessment before that one: a word
+   from the team, one viral clip, two questions. The job-board funnel still
+   uses it, and so does any link already sent.
 
    The portal owns the record and the rules (functions/api/vora/
    _assessment.js — the committed first answer is immutable there); this
@@ -7684,6 +7690,20 @@ function stage2FromResponse(job, data) {
   const status = String((data && data.assessmentStatus) || "");
   if (status === "submitted") return { token: "", status };
   return token ? { token, status } : null;
+}
+
+// vora.biz applicants for these roles take the Eye test, on the portal, as
+// their Stage 2 (James, 2026-12-08: "After you apply, instead of showing the
+// video of me, take them straight to the latest Eyes test"). The portal makes
+// their own link while it saves the application; with none, the test's plain
+// sign-up opens. The job-board funnel, and any /stage-2/<token> link already
+// out, still use the Stage 2 page below.
+const EYE_TEST_URL = "https://teamvora.net/eye-quiz/apply";
+function eyeTestFromResponse(data) {
+  if (data && data.eyeStatus === "submitted") return { url: "", status: "submitted" };
+  const url = String((data && data.eyeUrl) || "");
+  const ok = url === EYE_TEST_URL || url.startsWith(`${EYE_TEST_URL}?`);
+  return { url: ok ? url : `${EYE_TEST_URL}?src=vora-biz`, status: "invited" };
 }
 
 function goToStage2(token) {
@@ -8053,6 +8073,8 @@ function lockBodyScroll() {
   };
 }
 
+// How long the invitation is up before the Eye test opens by itself.
+const STAGE1_SHEET_MS = 2600;
 const STAGE1_CSS = `
         .vora-s1-lock { position: fixed; inset: 0; z-index: 2147483000; background: #000; color: #fff; overflow-y: auto; -webkit-overflow-scrolling: touch; animation: voraS1In 0.45s ease; }
         .vora-s1-lock-inner { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 28px 20px 40px; box-sizing: border-box; }
@@ -8124,8 +8146,9 @@ const STAGE1_CSS = `
         .vora-s1-sheet-btn { appearance: none; border: none; background: transparent; color: inherit; padding: 0; cursor: pointer; text-align: left; font: inherit; }
         .vora-s1-sheet-title { font-family: 'Switzer', sans-serif; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
         .vora-s1-sheet-sub { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.72; }
+        .vora-s1-sheet.is-cleared .vora-s1-sheet-sub { font-family: 'Switzer', sans-serif; font-size: 16px; font-weight: 500; letter-spacing: -0.005em; text-transform: none; opacity: 0.85; }
         .vora-s1-sheet-bar { display: block; width: 100%; height: 3px; margin-top: 10px; border-radius: 2px; background: rgba(0,0,0,0.16); overflow: hidden; }
-        .vora-s1-sheet-fill { display: block; height: 100%; width: 100%; background: #000; transform-origin: left center; transform: scaleX(0); animation: voraS1Drain 2.8s linear forwards; }
+        .vora-s1-sheet-fill { display: block; height: 100%; width: 100%; background: #000; transform-origin: left center; transform: scaleX(0); animation: voraS1Drain ${STAGE1_SHEET_MS}ms linear forwards; }
         .vora-s1-sheet-body .vora-s1-cta { margin-top: 10px; }
         .vora-s1-cta { margin-top: 14px; width: 100%; appearance: none; border: none; border-radius: 10px; padding: 16px 20px; background: #22C55E; color: #000; font-family: 'Geist Mono', monospace; font-size: 11.5px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px; }
         .vora-s1-cta:disabled { opacity: 0.35; cursor: default; }
@@ -8149,7 +8172,6 @@ const STAGE1_CSS = `
           .vora-s1-scan, .vora-s1-tile-scan, .vora-s1-dot, .vora-s1-wave i { animation: none; }
           .vora-s1-step.is-active .vora-s1-step-mark { animation: none; }
           .vora-s1-sheet { animation: none; }
-          .vora-s1-sheet-fill { animation-duration: 1.9s; }
           .vora-s1-ai * { animation: none; }
         }
       `;
@@ -8170,7 +8192,7 @@ function AiGlyph({ state = "grading" }) {
 
 function Stage1Processing({ job, files, linkFallbacks, progress = null, submitted = true, stage2 = null, onDone }) {
   const b = BRAND[job.color] || BRAND.blue;
-  const token = stage2 && stage2.token ? stage2.token : "";
+  const url = stage2 && stage2.url ? stage2.url : "";
   const reduced = useReducedMotion();
   const exp = useMemo(() => fileList(files && files.experience), [files]);
   const selfie = useMemo(() => fileList(files && files.selfie), [files]);
@@ -8178,13 +8200,11 @@ function Stage1Processing({ job, files, linkFallbacks, progress = null, submitte
   const selfieLink = isLikelyUrl(linkFallbacks && linkFallbacks.selfie) ? String(linkFallbacks.selfie).trim() : "";
   const agents = useMemo(() => stage1Agents(job, exp, selfie, expLink, selfieLink), [job, exp, selfie, expLink, selfieLink]);
 
-  // The whole run is planned once: 9–12 s total (2 s under reduced
-  // motion); the experience agent lands ~70% in, presence ~92%, and the
-  // last stretch is the handoff to Stage 2.
-  // Nothing uploaded → there is little to read: 5–6.5 s instead of 7–9.
-  const light = exp.length === 0 && selfie.length === 0 && !expLink && !selfieLink;
+  // Planned once: a short run from the moment the application has landed,
+  // then the invitation (James, 2026-12-08: applying should answer quicker.
+  // It was 5–9 s here before anything could be pressed).
   const plan = useMemo(() => {
-    const total = reduced ? 2000 : light ? 5000 + Math.round(Math.random() * 1500) : 7000 + Math.round(Math.random() * 2000);
+    const total = reduced ? 600 : 1500;
     const jitter = () => (reduced ? 0 : (Math.random() - 0.5) * 0.06);
     const j = (arr) => arr.map((f) => Math.min(1, Math.max(0.05, f + jitter())));
     return {
@@ -8195,7 +8215,7 @@ function Stage1Processing({ job, files, linkFallbacks, progress = null, submitte
         application: { end: STAGE1_AGENT_PLANS.application.end, steps: j(STAGE1_AGENT_PLANS.application.steps) },
       },
     };
-  }, [reduced, light]);
+  }, [reduced]);
 
   // The clock starts when the application has landed (`submitted`); until
   // then the overlay shows the real upload.
@@ -8220,14 +8240,22 @@ function Stage1Processing({ job, files, linkFallbacks, progress = null, submitte
   const t = uploading ? 0 : Math.min(1, elapsed / plan.total);
   const done = !uploading && t >= 1;
   const handoff = Math.max(0, Math.min(1, (t - 0.9) / 0.1));
-  const secondsLeft = Math.max(0, Math.ceil((plan.total - elapsed) / 1000));
-  const cleared = done && !!token;
-  // A pass moves on by itself: the sheet says so, then Stage 2 opens.
+  const cleared = done && !!url;
+  const openTest = () => window.location.assign(url);
+  // A pass moves on by itself: the sheet says so, then the Eye test opens.
   useEffect(() => {
     if (!cleared) return undefined;
-    const id = window.setTimeout(() => goToStage2(token), reduced ? 1900 : 2800);
+    const id = window.setTimeout(() => window.location.assign(url), STAGE1_SHEET_MS);
     return () => window.clearTimeout(id);
-  }, [cleared, token, reduced]);
+  }, [cleared, url]);
+  // The test is on another site: have the connection open by then.
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = new URL(EYE_TEST_URL).origin;
+    document.head.appendChild(link);
+    return () => link.remove();
+  }, []);
 
   const overlay = (
     <div className={`vora-s1-lock${done ? " is-done" : ""}`} style={{ "--s1-accent": b.hex, "--s1-rgb": b.rgb }} role="dialog" aria-modal="true" aria-label="Application processing">
@@ -8238,10 +8266,10 @@ function Stage1Processing({ job, files, linkFallbacks, progress = null, submitte
             <AiGlyph state={uploading ? "uploading" : done ? (cleared ? "passed" : "done") : "grading"} />
             <div className="vora-s1-grader-text">
               <div className="vora-s1-grader-title">
-                {uploading ? "Uploading your submission" : done ? (cleared ? "Passed." : "Received.") : "AI is grading your submission"}
+                {uploading ? "Uploading your submission" : done ? (cleared ? "Accepted." : "Received.") : "AI is grading your submission"}
               </div>
               <div className="vora-s1-grader-sub">
-                {uploading ? "Stage 1 · keep this tab open" : done ? "Stage 1 complete" : `Stage 1 · keep this tab open · about ${secondsLeft}s`}
+                {uploading ? "Stage 1 · keep this tab open" : done ? "Stage 1 complete" : "Stage 1 · keep this tab open"}
               </div>
             </div>
             {!done && (
@@ -8280,13 +8308,13 @@ function Stage1Processing({ job, files, linkFallbacks, progress = null, submitte
 
       {/* The verdict is pinned to the bottom of the screen so it is seen
           without scrolling — on a phone the cards run past the fold. A pass
-          is a tappable sheet that opens Stage 2 on its own. */}
+          is a tappable sheet that opens the Eye test on its own. */}
       {done && (
         <div className={`vora-s1-sheet${cleared ? " is-cleared" : ""}`} role="status" aria-live="assertive">
           {cleared ? (
-            <button type="button" className="vora-s1-sheet-btn" onClick={() => goToStage2(token)}>
-              <span className="vora-s1-sheet-title">You passed Stage 1.</span>
-              <span className="vora-s1-sheet-sub">Opening Stage 2</span>
+            <button type="button" className="vora-s1-sheet-btn" onClick={openTest}>
+              <span className="vora-s1-sheet-title">You've been accepted in Stage 1.</span>
+              <span className="vora-s1-sheet-sub">You're invited to Stage 2: the Eye test</span>
               <span className="vora-s1-sheet-bar" aria-hidden><span className="vora-s1-sheet-fill" /></span>
             </button>
           ) : (
@@ -8329,7 +8357,7 @@ function Stage1Demo() {
   const demoJob = SEED_JOBS.find((j) => j.id === 1);
   return (
     <main style={{ background: "#000", color: "#fff", minHeight: "100vh" }}>
-      {files && <Stage1Processing job={demoJob} files={files} linkFallbacks={{}} progress={{ phase: "ok", overallPct: 100 }} submitted stage2={{ token: "demo-token-000000", status: "invited" }} />}
+      {files && <Stage1Processing job={demoJob} files={files} linkFallbacks={{}} progress={{ phase: "ok", overallPct: 100 }} submitted stage2={{ url: `${EYE_TEST_URL}?src=demo`, status: "invited" }} />}
     </main>
   );
 }
